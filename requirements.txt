@@ -1,6 +1,10 @@
-mss
-requests
-keyboard
-pillow
-# optional, for OCR (also install Tesseract-OCR)
-pytesseract
+# Core dependencies
+mss>=9.0.0          # Fast screen & region capture
+requests>=2.31.0    # HTTP client for cloud AI APIs & local Ollama
+keyboard>=0.13.5    # Global hotkey listener
+pillow>=10.0.0      # Image processing, cropping & UI preview
+
+# Optional: OCR fallback & text-only models
+# Requires Tesseract-OCR binary installed separately:
+# https://github.com/tesseract-ocr/tesseract
+pytesseract>=0.3.10
