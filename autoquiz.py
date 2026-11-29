@@ -981,7 +981,7 @@ class App:
         head.pack(fill="x", pady=(10, 0))
         tk.Label(head, text="⚡ Auto Solve", font=F(22, bold=True), fg=ORANGE, bg=BG).pack()
         tk.Label(
-            head, text="UNIVERSAL QUIZ SOLVER", font=F(9, italic=True), fg=MUTED, bg=BG
+            head, text="AI QuizSolver", font=F(9, italic=True), fg=MUTED, bg=BG
         ).pack()
         tk.Label(r, text="─────  ◆  ─────", font=F(9), fg=BORDER, bg=BG).pack(pady=(2, 8))
 
