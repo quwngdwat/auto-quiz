@@ -1,22 +1,22 @@
 <div align="center">
 
-# ⚡ Auto Solve
+# Auto Solve
 
 **A lightweight, always-on-top desktop quiz helper for self-study.**
 Press one global hotkey to hide the window, capture your screen or a custom region, query multiple free cloud AI providers and local Ollama models in parallel, and display the consensus answer — preserving math symbols, formulas, code, and LaTeX formatting.
 
-[![Python](https://img.shields.io/badge/Python-3.x-3776AB?style=for-the-badge&logo=python&logoColor=white)](#-installation-windows)
-[![Platform](https://img.shields.io/badge/Platform-Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white)](#-installation-windows)
+[![Python](https://img.shields.io/badge/Python-3.x-3776AB?style=for-the-badge&logo=python&logoColor=white)](#installation-windows)
+[![Platform](https://img.shields.io/badge/Platform-Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white)](#installation-windows)
 [![Ollama](https://img.shields.io/badge/Local_AI-Ollama-000000?style=for-the-badge&logo=ollama&logoColor=white)](#local-ai-with-ollama-optional)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22C55E?style=for-the-badge)](LICENSE)
 
-[Features](#-features) •
-[How It Works](#-how-it-works) •
-[Providers & Models](#-supported-providers--models) •
-[Installation](#-installation-windows) •
-[Configuration](#-configuration) •
-[Usage](#-usage) •
-[Testing](#-testing)
+[Features](#features) •
+[How It Works](#how-it-works) •
+[Providers & Models](#supported-providers--models) •
+[Installation](#installation-windows) •
+[Configuration](#configuration) •
+[Usage](#usage) •
+[Testing](#testing)
 
 </div>
 
@@ -25,20 +25,20 @@ Press one global hotkey to hide the window, capture your screen or a custom regi
 
 ---
 
-## ✨ Features
+## Features
 
 - **Stealth One-Key Capture** — Press a global hotkey (default `` ` ``) to hide the window (`alpha = 0.0`), capture the screen without blocking your view, and restore automatically. Press again while running to abort early.
 - **Flexible Capture Modes** — Auto-detects and crops the bright quiz area on your primary monitor (`monitors[1]`), or lets you drag-select a saved **Custom region** (`Esc` or right-click cancels).
 - **Multi-Provider Parallel Voting** — Queries **Google Gemini**, **Groq**, **OpenRouter**, **Cohere**, and **Ollama (Local AI)** concurrently and aggregates answers via weighted voting.
 - **Math, Code & LaTeX Preserved** — Handles multiple-choice, tables, short-answer, SQL/code, and math/science problems. Keeps Unicode symbols (`σ, Π, ⋈, ∫, Σ, √, ≤, ≠...`) and LaTeX (`\frac`, `\sqrt`, etc.) intact. Equivalent notations (`\frac{1}{2}` vs `1/2`, `x^{2}` vs `x²`, `\leq` vs `≤`) merge when voting, while distinct symbols (`Σ` vs `σ`, `O(n)` vs `o(n)`) stay separate.
 - **Option Alignment & Tie-Breaking** — Transcribes numbered options (`1)`–`4)`), fuzzy-matches model replies against option text to fix off-by-one choices, and runs a `groq/openai/gpt-oss-120b#verify` tie-breaker when top two options are within `1.2` points.
-- **Dynamic Accuracy Weighting** — Grade answers with **✓ Correct** or **✗ Wrong** to log feedback to `quiz_history.jsonl`. Once a model has `>= 8` graded questions, its voting weight auto-scales between `0.5×` and `1.6×`.
+- **Dynamic Accuracy Weighting** — Grade answers with **Correct** or **Wrong** to log feedback to `quiz_history.jsonl`. Once a model has `>= 8` graded questions, its voting weight auto-scales between `0.5x` and `1.6x`.
 - **Smart Cache & Cooldowns** — 10-minute MD5 screen cache for instant repeat hits, plus automatic cooldown tracking on HTTP `429`, `404`, and `5xx` errors.
 - **Quality-of-Life Extras** — Click any displayed answer to copy it to your clipboard, enable **Auto loop** (`0.5s`–`30s` delay), and enjoy non-blocking synthesized Windows audio cues.
 
 ---
 
-## ⚙️ How It Works
+## How It Works
 
 ```mermaid
 flowchart TD
@@ -63,7 +63,7 @@ flowchart TD
 
 ---
 
-## 🤖 Supported Providers & Models
+## Supported Providers & Models
 
 In **Auto (race all)** mode, Auto Solve queries all configured main models in parallel. If fewer than **2** main models are usable, it automatically falls back to **OpenRouter** backup models (and **Ollama** if running). You can also pin a single model from the UI dropdown.
 
@@ -90,7 +90,7 @@ In **Auto (race all)** mode, Auto Solve queries all configured main models in pa
 
 ---
 
-## 📦 Installation (Windows)
+## Installation (Windows)
 
 ### 1. Clone & Install Dependencies
 
@@ -137,11 +137,11 @@ py autoquiz.py
 
 ---
 
-## ⚙️ Configuration
+## Configuration
 
 ### Cloud API Keys
 
-Add keys via **Settings → API KEYS → Save keys** inside the app, or via environment variables (`quiz_config.json` takes precedence):
+Add keys via **Settings -> API KEYS -> Save keys** inside the app, or via environment variables (`quiz_config.json` takes precedence):
 
 | Provider | Environment Variable | `quiz_config.json` Key | Get Key |
 | :--- | :--- | :--- | :--- |
@@ -180,19 +180,19 @@ Add keys via **Settings → API KEYS → Save keys** inside the app, or via envi
 
 ---
 
-## 🚀 Usage
+## Usage
 
-1. **Select capture area** — Keep **Full screen** (auto-crops bright quiz area) or switch to **Custom region** → **Select** and drag over the quiz window.
+1. **Select capture area** — Keep **Full screen** (auto-crops bright quiz area) or switch to **Custom region** -> **Select** and drag over the quiz window.
 2. **Pick mode & model** — Keep **Auto (race all)** + **Accurate (vote)** for best balance.
 3. **Solve** — Click **Solve now** or press your hotkey (default `` ` ``). Enable **Auto loop** (`0.5s`–`30s`) for continuous capture.
-4. **Copy & grade** — Click the answer text to copy to clipboard; click **✓ Correct** or **✗ Wrong** to train dynamic weights.
+4. **Copy & grade** — Click the answer text to copy to clipboard; click **Correct** or **Wrong** to train dynamic weights.
 
 <details>
-<summary><strong>📊 Dynamic Weights & Model Stats</strong></summary>
+<summary><strong>Dynamic Weights & Model Stats</strong></summary>
 
 Click **Model stats** in the UI to inspect live performance from `quiz_history.jsonl` (total solved/graded, average & max solve time, agreement rate, latency, odd responses).
 
-Once a model reaches **8+** graded questions (`✓`/`✗`), its base voting weight scales automatically:
+Once a model reaches **8+** graded questions, its base voting weight scales automatically:
 
 $$\text{multiplier} = \text{clamp}\left(0.4 + 1.2 \times \frac{\text{good} + 1}{\text{total} + 2},\; 0.5,\; 1.6\right)$$
 
@@ -200,7 +200,7 @@ $$\text{multiplier} = \text{clamp}\left(0.4 + 1.2 \times \frac{\text{good} + 1}{
 
 ---
 
-## 🧪 Testing
+## Testing
 
 Run the offline unit & mock end-to-end test suite (no API keys or network required):
 
@@ -210,7 +210,7 @@ py -m pytest test_autoquiz.py
 
 ---
 
-## 🔒 Local Files & Privacy
+## Local Files & Privacy
 
 > [!NOTE]
 > `quiz_config.json` (contains plain-text API keys) and `quiz_history.jsonl` are both listed in `.gitignore` so they are never committed to Git.
@@ -219,7 +219,7 @@ py -m pytest test_autoquiz.py
 - Close sensitive windows before using **Full screen**, isolate the quiz with **Custom region**, or remove all cloud keys and use **Ollama** for 100% offline inference.
 
 <details>
-<summary><strong>🛠️ Limitations & Troubleshooting</strong></summary>
+<summary><strong>Limitations & Troubleshooting</strong></summary>
 
 - **Primary monitor only:** Full-screen capture targets `monitors[1]`. Move your quiz window to your primary display.
 - **Hotkey ignored in elevated apps:** Run your terminal / `py autoquiz.py` as Administrator if the target app runs elevated.
