@@ -1,5 +1,6 @@
 # API keys and personal data - never commit
 quiz_config.json
+quiz_config.json.tmp
 quiz_history.jsonl
 
 __pycache__/

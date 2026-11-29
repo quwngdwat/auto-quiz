@@ -18,6 +18,7 @@ import shutil
 import threading
 import time
 import tkinter as tk
+import unicodedata
 from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from difflib import SequenceMatcher
@@ -240,6 +241,13 @@ BACKUP = {
 # UNIVERSAL PROMPTS - ANY SUBJECT
 # ============================
 
+NOTATION_RULES = (
+    "Math notation: never flatten or simplify a formula. Keep exponents and subscripts (x^2, a_1 or x², a₁), "
+    "fractions with their grouping (\\frac{a+b}{c} or (a+b)/c), roots, bars, hats, vectors, primes, negations, "
+    "and the case of every letter (Σ is not σ, O is not o). "
+    "Write each formula or matrix on ONE line. "
+)
+
 VISION_PROMPT = (
     "There is a question on the screen. "
     "If it is multiple choice (boxes or radio buttons arranged top to bottom or left to right): "
@@ -247,6 +255,7 @@ VISION_PROMPT = (
     "and reply with EXACTLY ONE LINE in the format: 'Number) Exact_text_of_the_answer' "
     "(for example: '3) Tokyo' or '2) H₂O'). "
     "KEEP all math symbols, LaTeX, formulas and codes in the answer unchanged, in the question's original language. "
+    + NOTATION_RULES +
     "If there is a data table: check every row carefully before choosing. "
     "If it is an open or fill-in-the-blank question: write only a short answer. "
     "Do not explain."
@@ -256,7 +265,8 @@ TEXT_PROMPT_HEAD = (
     "Solve the multiple-choice or open question below:\n"
     "- If there are choices 1, 2, 3, 4 (or A, B, C, D): pick the correct one by its position (1, 2, 3, 4) "
     "and reply with EXACTLY ONE LINE in the format: 'Number) Exact_text_of_the_answer'.\n"
-    "- Keep symbols, formulas and codes exactly as written in the choices, in the question's original language.\n"
+    "- Keep symbols, formulas and codes exactly as written in the choices, in the question's original language, "
+    "each formula on one line.\n"
     "- If it is a short-answer question: write only a short answer.\n"
     "- For calculations: work carefully step by step before choosing.\n"
     "- For questions with data tables: check every row before choosing.\n"
@@ -280,6 +290,7 @@ TRANSCRIBE_PROMPT = (
     "Keep every math symbol (σ, Π, ⋈, ∧, ≥, ∫, Σ, √, ∞, ≤, ≠, ∈, ⊂, ∀, ∃, α, β, γ, δ, ε, θ, λ, μ, π, ρ, φ, ω...), "
     "keep all LaTeX formulas (\\frac, \\sqrt, ^, _, \\cdot...), "
     "keep codes, source code and subscripts. "
+    + NOTATION_RULES +
     "If there is a diagram or chart: describe its structure in text. "
     "If there is code or SQL: copy it verbatim and keep line breaks. "
     "Only transcribe. Do not solve or comment."
@@ -330,8 +341,11 @@ def load_cfg():
 
 
 def save_cfg(cfg):
-    with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+    # write to a temp file first so a crash never leaves a half-written config (lost API keys)
+    tmp = CONFIG_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2)
+    os.replace(tmp, CONFIG_FILE)
 
 
 def crop_quiz_region(img):
@@ -400,65 +414,387 @@ def clean_display_text(s):
     return s
 
 
+# ============================
+# MATH TEXT (Unicode + LaTeX)
+# math_key() and friends are used ONLY to compare texts. Displayed and copied answers are never rewritten.
+# ============================
+_LATEX_WORDS = (
+    "alpha α beta β gamma γ delta δ epsilon ε varepsilon ε zeta ζ eta η theta θ vartheta θ iota ι kappa κ "
+    "lambda λ mu μ nu ν xi ξ pi π rho ρ varrho ρ sigma σ tau τ upsilon υ phi φ varphi φ chi χ psi ψ omega ω "
+    "Gamma Γ Delta Δ Theta Θ Lambda Λ Xi Ξ Pi Π Sigma Σ Upsilon Υ Phi Φ Psi Ψ Omega Ω "
+    "le ≤ leq ≤ leqslant ≤ ge ≥ geq ≥ geqslant ≥ ne ≠ neq ≠ approx ≈ equiv ≡ sim ∼ "
+    "times × cdot · div ÷ pm ± mp ∓ ast * star ⋆ circ ∘ bullet · oplus ⊕ otimes ⊗ "
+    "infty ∞ sum Σ prod Π int ∫ oint ∮ partial ∂ nabla ∇ "
+    "in ∈ notin ∉ ni ∋ subset ⊂ subseteq ⊆ supset ⊃ supseteq ⊇ cup ∪ cap ∩ setminus ∖ emptyset ∅ varnothing ∅ "
+    "forall ∀ exists ∃ nexists ∄ neg ¬ lnot ¬ land ∧ wedge ∧ lor ∨ vee ∨ "
+    "to → rightarrow → longrightarrow → leftarrow ← gets ← leftrightarrow ↔ mapsto ↦ "
+    "Rightarrow ⇒ implies ⇒ Longrightarrow ⇒ Leftarrow ⇐ Leftrightarrow ⇔ iff ⇔ "
+    "bowtie ⋈ Join ⋈ ltimes ⋉ rtimes ⋊ perp ⊥ bot ⊥ top ⊤ parallel ∥ mid | vert | Vert ‖ "
+    "angle ∠ triangle △ ldots … cdots … dots … prime ' ell ℓ hbar ℏ degree °"
+).split()
+LATEX_SYMBOLS = dict(zip(_LATEX_WORDS[::2], _LATEX_WORDS[1::2]))
+_LATEX_IGNORED = set("left right big Big bigg Bigg displaystyle textstyle limits nolimits quad qquad".split())
+_LATEX_WRAPPERS = set(
+    "text textrm textbf textit texttt mathrm mathbf mathit mathsf mathtt mathcal boldsymbol operatorname mbox boxed"
+    .split()
+)
+_LATEX_FUNCS = set(
+    "sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh log ln lg exp lim max min sup inf det dim ker "
+    "gcd deg arg Pr mod".split()
+)
+_LATEX_ACCENTS = {
+    "bar": "\u0304", "overline": "\u0304", "hat": "\u0302", "widehat": "\u0302", "tilde": "\u0303",
+    "widetilde": "\u0303", "vec": "\u20d7", "overrightarrow": "\u20d7", "dot": "\u0307", "ddot": "\u0308",
+}
+_BLACKBOARD = {"R": "ℝ", "N": "ℕ", "Z": "ℤ", "Q": "ℚ", "C": "ℂ"}
+_CHAR_MAP = str.maketrans({
+    "−": "-", "‒": "-", "–": "-", "∗": "*", "⋅": "·", "∙": "·", "∑": "Σ", "∏": "Π", "ϵ": "ε", "ϕ": "φ",
+    "ϑ": "θ", "µ": "μ", "⩽": "≤", "⩾": "≥", "′": "'", "’": "'", "‘": "'", "“": '"', "”": '"', "\u0305": "\u0304",
+})
+_SUP = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ"
+_SUB = "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₙᵢⱼₓₖₘ"
+_SUP_MAP = str.maketrans(_SUP, "0123456789+-=()ni")
+_SUB_MAP = str.maketrans(_SUB, "0123456789+-=()nijxkm")
+_LATEX_CMD = re.compile(r"\\([A-Za-z]+)")
+_LATEXY = re.compile(r"\\[A-Za-z]{2,}|\^|_\{|^[\^_]\w{1,3}$")
+# what must match exactly before two texts can be "the same": numbers, operators, Greek, lone letters, accents
+_SIGNIFICANT = re.compile(
+    r"\d+(?:[.,]\d+)?|[Α-ω]|[\[\]{}⟨⟩]|(?<![^\W\d_])[IVX]{2,}(?![^\W\d_])|(?<![^\W\d_])[A-Za-z](?![^\W\d_])|[\u0300-\u036f\u20d7]|"
+    r"[=<>≤≥≠≈≡∼+\-*/×÷·±∓^!~&|%°'√∛∜∫∮∂∇∞∈∉∋⊂⊆⊃⊇∪∩∖∅∀∃∄¬∧∨→←↔↦⇒⇐⇔⋈⋉⋊⊥⊤∥‖∘⊕⊗⋆ℝℕℤℚℂ]"
+)
+_TITLE_WORD = re.compile(r"(?<![\\\w])[A-Za-zÀ-ÖØ-öø-ɏḀ-ỿ]{2,}(?!\w)")
+
+
+def strip_markdown(line):
+    """Remove bold/italic/code wrappers without eating real symbols (A*, *p, x**2)."""
+    line = (line or "").strip()
+    line = re.sub(r"^\*\*([^*]{1,20}?)\*\*(?=\s|$)", r"\1", line)  # "**3)** x", "**Answer:** x"
+    while True:
+        m = re.fullmatch(
+            r"\*\*(?=\S)((?:(?!\*\*).)+)(?<=\S)\*\*|`([^`]+)`|\*(?=[^\s*])([^*]+)(?<=[^\s*])\*", line
+        )
+        if not m:
+            return line
+        line = next(g for g in m.groups() if g is not None).strip()
+
+
+def join_math_lines(text, max_lines=12):
+    """Put each multi-line formula ($$, \\[ \\], \\begin..\\end), and a bare 'n)' with its formula, on ONE line."""
+    def count(pattern, part):
+        return len(re.findall(pattern, part))
+
+    def still_open(part):
+        return (
+            count(r"(?<!\\)\$\$", part) % 2 == 1
+            or count(r"(?<!\\)\\\[", part) > count(r"(?<!\\)\\\]", part)
+            or count(r"\\begin\{", part) > count(r"\\end\{", part)
+        )
+
+    lines = (text or "").splitlines()
+    out, i = [], 0
+    while i < len(lines):
+        cur = lines[i]
+        i += 1
+        if re.fullmatch(r"\s*(?:\*\*)?\(?[1-6A-F][\)\.:](?:\*\*)?\s*", cur):
+            j = i
+            while j < len(lines) and not lines[j].strip():
+                j += 1
+            if j < len(lines) and not re.match(r"\s*(?:\*\*)?\(?[1-6A-F][\)\.:](?:\s|\*|$)", lines[j]):
+                cur, i = f"{cur.rstrip()} {lines[j].strip()}", j + 1
+        if still_open(cur):
+            joined, j = cur, i
+            while j < len(lines) and j - i < max_lines and still_open(joined):
+                joined = f"{joined} {lines[j].strip()}"
+                j += 1
+            if not still_open(joined):  # a stray "$$" that never closes is left alone
+                cur, i = joined, j
+        out.append(cur)
+    return "\n".join(out)
+
+
+def _read_arg(s, i):
+    """LaTeX argument at s[i]: a {balanced group}, a \\command or one character -> (argument, next index)."""
+    while i < len(s) and s[i] == " ":
+        i += 1
+    if i >= len(s):
+        return "", i
+    if s[i] == "{":
+        depth = 0
+        for j in range(i, len(s)):
+            if s[j] in "{}" and s[j - 1:j] != "\\":
+                depth += 1 if s[j] == "{" else -1
+                if depth == 0:
+                    return s[i + 1:j], j + 1
+        return s[i + 1:], len(s)
+    m = _LATEX_CMD.match(s, i)
+    return (m.group(), m.end()) if m else (s[i], i + 1)
+
+
+def _latex(s):
+    """Rewrite LaTeX commands to one Unicode / plain spelling."""
+    out, i = [], 0
+    while i < len(s):
+        c = s[i]
+        if c in "^_" and s[i + 1:i + 2] == "{":
+            arg, i = _read_arg(s, i + 1)
+            a = _latex(arg).strip()
+            out.append(c + (a if len(a) == 1 else f"({a})"))  # x^{2y} stays different from x^{2}y
+            continue
+        if c != "\\":
+            out.append(c)
+            i += 1
+            continue
+        m = _LATEX_CMD.match(s, i)
+        if not m:
+            nxt = s[i + 1:i + 2]
+            if nxt and nxt in "{}%$#&_":
+                out.append(nxt)
+            elif nxt and nxt in ",;:! ":
+                out.append(" ")
+            else:
+                out.append("\\" + nxt)
+            i += 2
+            continue
+        name, i = m.group(1), m.end()
+        if name in LATEX_SYMBOLS:
+            out.append(LATEX_SYMBOLS[name])
+        elif name in _LATEX_IGNORED:
+            out.append(" ")
+        elif name in _LATEX_FUNCS:
+            out.append(name)
+        elif name in _LATEX_WRAPPERS:
+            arg, i = _read_arg(s, i)
+            out.append(_latex(arg))
+        elif name == "mathbb":
+            arg, i = _read_arg(s, i)
+            out.append(_BLACKBOARD.get(arg, arg))
+        elif name in _LATEX_ACCENTS:
+            arg, i = _read_arg(s, i)
+            a = _latex(arg).strip()
+            out.append(a + _LATEX_ACCENTS[name] if len(a) == 1 else f"{_LATEX_ACCENTS[name]}({a})")
+        elif name in ("frac", "dfrac", "tfrac", "cfrac"):
+            num, i = _read_arg(s, i)
+            den, i = _read_arg(s, i)
+            n, d = _latex(num).strip(), _latex(den).strip()
+            n = n if re.fullmatch(r"-?[\w.^]+", n) else f"({n})"
+            d = d if re.fullmatch(r"(?:\d+(?:\.\d+)?|[^\W\d_])(?:\^\w+)?", d) else f"({d})"
+            frac = f"{n}/{d}"
+            before = "".join(out)[-1:]
+            if before.isalnum() or before == "/" or s[i:].lstrip().startswith("^"):
+                frac = f"({frac})"  # mixed number 2\frac13 is not 21/3
+            out.append(frac)
+        elif name == "binom":
+            top, i = _read_arg(s, i)
+            low, i = _read_arg(s, i)
+            out.append(f"binom({_latex(top)},{_latex(low)})")
+        elif name == "sqrt":
+            degree = None
+            opt = re.match(r"\s*\[([^\]]*)\]", s[i:])
+            if opt:
+                degree, i = opt.group(1).strip(), i + opt.end()
+            arg, i = _read_arg(s, i)
+            a = _latex(arg).strip()
+            a = a if re.fullmatch(r"\d+|\S", a) else f"({a})"
+            out.append(({None: "√", "2": "√", "3": "∛", "4": "∜"}.get(degree) or f"root[{degree}]") + a)
+        else:
+            out.append("\\" + name)  # unknown (also "\n" in code): keep as written
+    return "".join(out)
+
+
+def _strip_math_delims(s):
+    """Drop $..$, $$..$$, \\(..\\), \\[..\\] around formulas, but keep PHP/shell '$x' and regex '\\['."""
+    s = re.sub(r"\$\$(.+?)\$\$", r"\1", s.strip(), flags=re.S)
+
+    def bracketed(m):
+        whole = m.start() == 0 and m.end() == len(m.string)
+        return m.group(1) if whole or _LATEXY.search(m.group(1)) else m.group(0)
+
+    s = re.sub(r"\\\((.+?)\\\)", bracketed, s, flags=re.S)
+    s = re.sub(r"\\\[(.+?)\\\]", bracketed, s, flags=re.S)
+
+    def inline(m):
+        body = m.group(1)
+        before = m.string[max(0, m.start() - 1):m.start()]
+        after = m.string[m.end():m.end() + 1]
+        tight = body == body.strip() and not (before.isalnum() or after.isalnum())
+        return body if tight or _LATEXY.search(body) else m.group(0)
+
+    return re.sub(r"(?<![\\$])\$(?!\$)([^$]+?)(?<![\\$])\$(?!\$)", inline, s)
+
+
+def _compat_char(m):
+    out = unicodedata.normalize("NFKC", m.group()).replace("⁄", "/")
+    if "/" in out and m.string[max(0, m.start() - 1):m.start()].isdigit():
+        return f"({out})"
+    return out
+
+
+@functools.lru_cache(maxsize=2048)
+def math_key(s):
+    """One canonical spelling, so "$\\frac{1}{2}$", "½" and "1/2" compare equal. Case is preserved."""
+    s = unicodedata.normalize("NFC", s or "")  # composed vs decomposed Vietnamese
+    s = _strip_math_delims(s)
+    s = re.sub("[\U0001D400-\U0001D7FF¼-¾⅐-⅞]", _compat_char, s)  # 𝑥 -> x, ½ -> 1/2 (never touch ² here)
+    s = s.translate(_CHAR_MAP)
+    s = re.sub(f"[{_SUP}]+", lambda m: "^{" + m.group().translate(_SUP_MAP) + "}", s)
+    s = re.sub(f"[{_SUB}]+", lambda m: "_{" + m.group().translate(_SUB_MAP) + "}", s)
+    s = re.sub(r"\^\s*(?:\{\s*\\circ\s*\}|\\circ(?![A-Za-z]))", "°", s)
+    s = s.replace("\\not\\in", "∉").replace("\\not=", "≠")
+    s = _latex(s)
+    for ascii_op, symbol in (("<=>", "⇔"), ("<->", "↔"), ("<=", "≤"), (">=", "≥"),
+                             ("!=", "≠"), ("->", "→"), ("=>", "⇒")):
+        s = s.replace(ascii_op, symbol)
+    s = re.sub(r"([\^_])(-\d+|\d{2,})", r"\1(\2)", s)           # x^10 == x^{10}
+    s = re.sub(r"([\^_])\((\w)\)", r"\1\2", s)                  # x^(2) == x^2
+    s = re.sub(r"_\((\w+)\)", r"_\1", s)                         # σ_{age} == σ_age
+    s = re.sub(r"([√∛∜])\((\d+|[^\W\d_])\)", r"\1\2", s)        # √(2) == √2
+    s = re.sub(r"(?<![\w)\]}])\(([\w.^]+)\)/", r"\1/", s)       # (2x)/3 == 2x/3
+    s = re.sub(r"/\((\d+|[^\W\d_](?:\^\w+)?)\)(?![\^!])", r"/\1", s)  # 1/(2) == 1/2
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFC", s)).strip()
+
+
+def _squash(s):
+    return re.sub(r"\s+", "", s).rstrip(".;")
+
+
+def norm_text(s):
+    """Case-sensitive comparison form (Σ≠σ, O(n)≠o(n))."""
+    return _squash(math_key(strip_markdown(clean_display_text(s))))
+
+
+def signature(s):
+    k = math_key(strip_markdown(s or "")).rstrip(".;")
+    k = re.sub(r"(?<![\w\\])[Aa] (?=[a-zà-ỹ]{3,})", " ", k)  # the article in "a table" is not a variable
+    k = re.sub(r"(?<=[^\W\d_]{2})[-'](?=[^\W\d_])", " ", k)  # hyphen / apostrophe inside a word
+    return tuple(_SIGNIFICANT.findall(k))
+
+
+def loose_key(s):
+    """norm_text that also ignores letter case where case cannot change the meaning."""
+    spaced = math_key(strip_markdown(clean_display_text(s)))
+    if signature(s):
+        spaced = _TITLE_WORD.sub(lambda m: m.group().lower() if m.group().istitle() else m.group(), spaced)
+    else:
+        spaced = spaced.casefold()
+    return _squash(spaced)
+
+
+# Anchored at the START of a reply: a question or choice that merely contains "cannot" / "không thể" is not a refusal.
 REFUSAL = re.compile(
-    r"unable|cannot|can't|can't|can not|sorry|screenshot|type out|provide the|please provide|i don't see|i do not see|"
-    r"vui lòng (cung cấp|gửi|nhập)|không thể|xin lỗi|không có nội dung|không xem được|không thấy",
-    re.I,
+    r"""^[\W_]*(?:
+        cannot[\W_]*$ |
+        (?:i['’]?m|i\s+am)\s+(?:sorry|unable|not\s+able) | sorry\b | unfortunately,?\s+i\b | as\s+an\s+ai\b |
+        i\s+(?:cannot|can['’]t|can\s+not|don['’]t\s+see|do\s+not\s+see) |
+        (?:unable|cannot|can['’]t)\s+(?:to\s+)?(?:determine|answer|see|read|view|solve|process|identify)\b |
+        please\s+(?:provide|type|share|send|upload) |
+        there\s+is\s+no\s+(?:question|image) | no\s+question\b |
+        xin\s+lỗi | (?:tôi|mình)\s+không\s+(?:thể|thấy|xem|đọc) |
+        không\s+thể\s+(?:xác\s+định|trả\s+lời|xem|đọc|giải) |
+        vui\s+lòng\s+(?:cung\s+cấp|gửi|nhập) |
+        không\s+(?:xem\s+được|có\s+nội\s+dung|có\s+câu\s+hỏi|thấy\s+câu\s+hỏi)
+    )""",
+    re.I | re.X,
+)
+# "3) x", "B. x", "(2) x" - but not "3.14", "-5", "D-latch" or "1 : 2"   (see match_head)
+HEAD_RE = re.compile(
+    r"^(?:[-•]\s+)?([\*\(\[#>\s]{0,3})([1-6A-Fa-f])(?:(\s*[\)\]]|\.(?=\s|$)|:(?=\s|$)|\s*-(?=\s))\s*(.*))?$"
+)
+# "Answer: B", "Đáp án đúng là 3" - uppercase only, and not the start of a formula such as 2^10 or C(5,2)
+MARKED_RE = re.compile(
+    r"(?i:đáp án|answer|option|choice|lựa chọn|position|number|vị trí)"
+    r"(?i:\s+(?:đúng|chính xác|correct))?(?i:\s+(?:là|is))?(?i:\s+số)?"
+    r"(?:\\\(|[\s:=\*\(\[\$\-]){0,4}([1-6A-F])"
+    r"(?!\w|[.,]\d|[\(\[\^_!%°²³¹⁰⁴-⁹]|\s*[+*/=×·÷^<>≤≥]|\s*[-−]\s*[\d(])"
 )
 OPTION_RE = re.compile(r"^(?:Option\s*)?[1-6](?:\)|$)")
 ANS_SPLIT = re.compile(r"^(?:Option\s*)?([1-6])(?:\)\s*(.*))?$", re.S)
-OPT_LINE = re.compile(r"^\s*([1-6])\s*[\)\.\:]\s*(.+?)\s*$")
+OPT_LINE = re.compile(r"^\s*([1-6])\s*(\)|[\.\:](?=\s))\s*(.+?)\s*$")
+
+
+def is_refusal(text):
+    return bool(REFUSAL.match((text or "").strip()))
 
 
 def valid_answer(ans):
-    if not ans:
-        return False
-    cleaned = clean_display_text(ans)
-    if REFUSAL.search(cleaned):
-        return False
-    return True
+    return bool(ans) and not is_refusal(clean_display_text(ans))
+
+
+def match_head(line):
+    """HEAD_RE match, unless the line is really a formula ("a - b", "e - 1", "(a)^2")."""
+    m = HEAD_RE.match(line)
+    if not m or not m.group(3):
+        return m
+    sep, rest = m.group(3).strip(), m.group(4)
+    if sep == "-" and not (rest[:1].isupper() and rest[1:2].isalpha()):
+        return None
+    after = line[m.end(3):m.end(3) + 1]
+    if "(" in m.group(1) and sep == ")" and after and after in "^_+-*/=<>·×÷(":
+        return None
+    return m
+
+
+def boxed_answer(text):
+    """The content of the last \\boxed{...} that reasoning models like to end with."""
+    i = text.rfind("\\boxed")
+    if i < 0:
+        return None
+    content = _read_arg(text, i + len("\\boxed"))[0].strip()
+    content = re.sub(r"^\\(?:text|textbf|mathrm|mathbf)\{([^{}]*)\}$", r"\1", content)
+    if re.fullmatch(r"\(?[A-F]\)?", content):
+        return f"Option {LETTER_TO_NUM[content.strip('()')]}"
+    m = match_head(content)
+    if m and m.group(4):
+        idx = m.group(2).upper()
+        return f"{LETTER_TO_NUM.get(idx, idx)}) {m.group(4).strip()}"
+    return content or None
 
 
 def parse_answer(text):
     t = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S).strip()
-    if not t:
-        return None
-    lines = [ln.strip().strip("*` ") for ln in t.splitlines() if ln.strip()]
+    t = join_math_lines(t)
+    lines = [strip_markdown(ln) for ln in t.splitlines() if not ln.strip().startswith("```")]
+    lines = [ln for ln in lines if ln and ln not in ("**", "***", "---")]
     if not lines:
         return None
     first = clean_display_text(lines[0])
-    if REFUSAL.search(first):
+    if len(lines) > 1 and re.search(r"(?i:answer|result|đáp án|kết quả|\bis|\blà)\s*:$", first):
+        first = lines[1]  # "The result is:" followed by the formula
+    if is_refusal(first):
         return first[:120]
 
-    m = re.match(r"^\W{0,3}([1-6ABCDEF])(?:\s*[\)\.\:\-\]]\s*(.*))?$", first, re.I)
-    if m:
-        idx = m.group(1).upper()
+    def numbered(m):
+        idx = m.group(2).upper()
         idx = LETTER_TO_NUM.get(idx, idx)
-        rest = (m.group(2) or "").strip()
+        rest = (m.group(4) or "").strip()
         return f"{idx}) {rest}" if rest else f"Option {idx}"
 
+    m = match_head(first)
+    if m:
+        return numbered(m)
+    lone = re.fullmatch(r"(?:\$|\\\()\s*([A-F])\s*(?:\$|\\\))\.?", first)  # "$B$"
+    if lone:
+        return f"Option {LETTER_TO_NUM[lone.group(1)]}"
+    boxed = boxed_answer(t)
+    if boxed:
+        return boxed
+
     for ln in reversed(lines):
-        ln_clean = clean_display_text(ln)
-        m_line = re.match(r"^\W{0,3}([1-6ABCDEF])\s*[\)\.\:\-]\s*(.+)$", ln_clean, re.I)
-        if m_line:
-            idx = LETTER_TO_NUM.get(m_line.group(1).upper(), m_line.group(1).upper())
-            return f"{idx}) {m_line.group(2).strip()}"
-        m2 = re.search(
-            r"(?:đáp án|answer|option|choice|position|number|lựa chọn|vị trí|số)\D{0,6}([1-6ABCDEF])\b",
-            ln_clean,
-            re.I,
-        )
+        m_line = match_head(ln)
+        if m_line and m_line.group(4):
+            return numbered(m_line)
+        m2 = MARKED_RE.search(ln)
         if m2:
-            idx = LETTER_TO_NUM.get(m2.group(1).upper(), m2.group(1).upper())
+            idx = LETTER_TO_NUM.get(m2.group(1), m2.group(1))
             return f"Option {idx}"
-    return first[:150]
+    free = re.sub(r"^(?:answer|đáp án)\s*[:\-]\s*", "", first, flags=re.I)
+    return free if len(free) <= 600 else free[:600] + "…"  # a cut formula is useless
 
 
 def answer_key(ans):
     m = re.match(r"^(?:Option\s*)?([1-6])(?:\)|$)", ans or "")
     if m:
         return m.group(1)
-    return re.sub(r"\W+", " ", (ans or "").lower()).strip()
+    return loose_key(ans)
 
 
 class RateLimited(Exception):
@@ -488,7 +824,7 @@ def parse_wait(r):
     return 60.0
 
 
-def call_llm(provider, key, model, messages, raw=False):
+def call_llm(provider, key, model, messages, raw=False, min_timeout=0):
     body = {"model": model, "messages": messages, "temperature": 0, "max_tokens": 1024}
     if "gpt-oss" in model:
         body["reasoning_effort"] = "high" if "120b" in model else "medium"
@@ -529,6 +865,8 @@ def call_llm(provider, key, model, messages, raw=False):
     t0 = time.time()
     timeout_sec = 120 if provider == "ollama" else (30 if is_qwen and not raw else (25 if provider == "cohere" else 15))
 
+    timeout_sec = max(timeout_sec, min_timeout)
+
     try:
         r = SESSION.post(
             PROVIDERS[provider]["url"],
@@ -557,6 +895,8 @@ def call_llm(provider, key, model, messages, raw=False):
 
     if r.status_code == 429:
         raise RateLimited(name, parse_wait(r))
+    if r.status_code == 401:
+        raise RateLimited(name, 600, "API key rejected (401), check Settings")
     if r.status_code == 404:
         if provider == "ollama":
             raise RateLimited(name, 300, f"{model} is not installed, run: ollama pull {model}")
@@ -571,8 +911,8 @@ def call_llm(provider, key, model, messages, raw=False):
         blocks = (r.json().get("message") or {}).get("content") or []
         text = "".join(b_.get("text", "") for b_ in blocks if b_.get("type", "text") == "text")
     else:
-        choice = r.json().get("choices", [{}])[0]
-        text = choice.get("message", {}).get("content", "")
+        choice = (r.json().get("choices") or [{}])[0]
+        text = (choice.get("message") or {}).get("content") or ""
 
     if not (text or "").strip() and not raw:
         why = (
@@ -587,21 +927,48 @@ def call_llm(provider, key, model, messages, raw=False):
             re.sub(r"<think>.*?</think>", "", text or "", flags=re.S).strip(),
             time.time() - t0,
         )
-    return name, parse_answer(text), time.time() - t0
-
-
-def norm_text(s):
-    s = clean_display_text(s or "").lower()
-    return re.sub(r"\s+", "", s)
+    ans = parse_answer(text)
+    if not ans:
+        raise RuntimeError(f"{name}: empty answer")
+    return name, ans, time.time() - t0
 
 
 def parse_options(transcript):
-    opts = {}
-    for line in (transcript or "").splitlines():
-        m = OPT_LINE.match(line)
-        if m and int(m.group(1)) not in opts:
-            opts[int(m.group(1))] = clean_display_text(m.group(2))
-    return opts if len(opts) >= 2 and 1 in opts and 2 in opts else {}
+    """Return the choices: the LAST consecutive 1, 2, 3... run, preferring the 'n)' style.
+    A numbered question ("3. ...") or numbered statements above the choices are not choices."""
+    runs, cur, sep = [], {}, ""
+
+    def close():
+        if len(cur) >= 2:
+            runs.append((sep, cur))
+
+    for line in join_math_lines(transcript).splitlines():
+        m = OPT_LINE.match(strip_markdown(line))
+        if not m:
+            continue
+        n, text = int(m.group(1)), clean_display_text(m.group(3))
+        if n == 1:
+            close()
+            cur, sep = {1: text}, m.group(2)
+        elif cur and n == len(cur) + 1 and m.group(2) == sep:
+            cur[n] = text
+    close()
+    if not runs:
+        return {}
+    paren = [r for r in runs if r[0] == ")"]
+    return (paren or runs)[-1][1]
+
+
+def _list_ids(s):
+    """'{SV01, SV02}' -> [1, 2]. Only for real lists of IDs, never for single values like 2.5 or x^2+1."""
+    s = (s or "").strip()
+    if s[:1] in ("(", "[") or s[-1:] in (")", "]"):  # (0,1) and [0,1] are intervals, not ID lists
+        return None
+    items = [x.strip() for x in re.split(r"[,;]", s.strip("{} ")) if x.strip()]
+    if len(items) < 2:
+        return None
+    ms = [re.fullmatch(r"(?:[^\W\d_]+[_\-]?)?(\d+)", x) for x in items]
+    return [int(m.group(1)) for m in ms] if all(ms) else None
 
 
 def similarity_score(content, opt_text):
@@ -610,30 +977,50 @@ def similarity_score(content, opt_text):
         return 0.0
     if t1 == t2:
         return 1.0
-    ratio = SequenceMatcher(None, t1, t2).ratio()
-
-    items1 = [x.strip() for x in re.split(r"[,;]", content.strip("{}()[] ")) if x.strip()]
-    items2 = [x.strip() for x in re.split(r"[,;]", opt_text.strip("{}()[] ")) if x.strip()]
-    if len(items1) >= 1 and len(items1) == len(items2):
-        tail1 = [re.findall(r"\d+", x)[-1].lstrip("0") or "0" for x in items1 if re.findall(r"\d+", x)]
-        tail2 = [re.findall(r"\d+", x)[-1].lstrip("0") or "0" for x in items2 if re.findall(r"\d+", x)]
-        if tail1 and tail1 == tail2:
-            return max(ratio, 0.92)
+    f1, f2 = t1.casefold(), t2.casefold()
+    ratio = 0.97 if f1 == f2 else SequenceMatcher(None, f1, f2).ratio()
+    ids = _list_ids(math_key(content))
+    if ids and ids == _list_ids(math_key(opt_text)):
+        return max(ratio, 0.92)
+    if signature(content) != signature(opt_text):
+        return min(ratio, 0.89)  # looks alike but a number, operator or symbol differs
     return ratio
 
 
 def resolve_answer(ans, opts):
+    """-> (choice number or None, choice text, number_was_corrected)"""
+    def matching(text):
+        for key in (norm_text, loose_key):  # case-sensitive first
+            want = key(text)
+            hits = [i for i, t in (opts or {}).items() if want and key(t) == want]
+            if hits:
+                return hits
+        return []
+
     m = ANS_SPLIT.match(ans or "")
     if not m:
+        # free text ("Tokyo", "$\frac12$") that is literally one of the choices votes for that choice
+        hits = matching(ans)
+        if len(hits) == 1:
+            return hits[0], opts[hits[0]], False
         return None, ans, False
     idx = int(m.group(1))
     content = (m.group(2) or "").strip()
     if not opts:
         return idx, content, False
     if not content:
-        return (idx, opts.get(idx, ""), False) if idx in opts else (idx, "", False)
-    scores = {i: similarity_score(content, t) for i, t in opts.items()}
-    best = max(scores.values())
+        return idx, opts.get(idx, ""), False
+    exact = matching(content)
+    if exact:
+        pick = idx if idx in exact else exact[0]
+        return pick, opts[pick], pick != idx
+    # Fuzzy: never move a vote to a choice whose numbers/operators/symbols differ.
+    sig, ids = signature(content), _list_ids(math_key(content))
+    scores = {
+        i: similarity_score(content, t) for i, t in opts.items()
+        if signature(t) == sig or (ids and ids == _list_ids(math_key(t)))
+    }
+    best = max(scores.values(), default=0.0)
     if best < 0.72:
         return idx, content, False
     near = [i for i, v in scores.items() if v >= best - 0.02]
@@ -642,23 +1029,49 @@ def resolve_answer(ans, opts):
 
 
 def vote_key(ans, opts):
-    idx, content, _ = resolve_answer(ans, opts)
-    if idx is not None and (opts or not content):
-        return str(idx)
-    if idx is not None:
-        return str(idx)
-    return answer_key(ans)
+    idx = resolve_answer(ans, opts)[0]
+    return str(idx) if idx is not None else answer_key(ans)
 
 
-def iter_done(jobs, timeout, stop_when=None):
+def tally(answers, opts):
+    """answers = [(model, answer)] -> ([(model, answer, key)], weighted score per key).
+    Always recomputed from scratch so every vote is keyed against the same transcript."""
+    keyed = [(n, a, vote_key(a, opts)) for n, a in answers]
+    score = Counter()
+    for n, _a, k in keyed:
+        score[k] += wt(n)
+    return keyed, score
+
+
+def early_stop(answers, opts, pending, slow):
+    """Return (key, reason) when waiting longer is unlikely to change the result, else None."""
+    if len(answers) < 2 or (STRONG in pending and not slow):
+        return None
+    keyed, score = tally(answers, opts)
+    ranked = score.most_common(2)
+    top, lead = ranked[0]
+    second = ranked[1][1] if len(ranked) > 1 else 0.0
+    strong = [n.split("/")[0] for n, _a, k in keyed if k == top and n.split("/")[0] not in WEAK_PROVIDERS]
+    independent = len(set(strong)) >= 2
+    if len(strong) >= EARLY_STOP_AGREE and (independent or slow):
+        return top, f"{len(strong)} models chose '{top}'"
+    remaining = sum(
+        wt(n) for n in pending
+        if not n.startswith("ollama/") and n.split("/")[0] not in WEAK_PROVIDERS
+    )
+    if lead > second + remaining and (independent or slow):
+        return top, f"'{top}' leads {lead:g} to {second:g}, {remaining:g} points still pending"
+    return None
+
+
+def iter_done(jobs, timeout):
+    """Yield finished futures, plus None about every 0.2s so the caller can check stop conditions."""
     end = time.time() + timeout
     waiting = set(jobs)
     while waiting and time.time() < end:
-        if stop_when and stop_when():
-            return
         done, waiting = wait(waiting, timeout=0.2, return_when=FIRST_COMPLETED)
-        for f in done:
-            yield f
+        yield from done
+        yield None
 
 
 def log_history(record):
@@ -676,26 +1089,50 @@ def same_answer(a, b):
     ca = (ma.group(2) or "").strip() if ma else ""
     cb = (mb.group(2) or "").strip() if mb else ""
     if ca and cb:
-        return similarity_score(ca, cb) >= 0.9
+        if loose_key(ca) == loose_key(cb):
+            return True
+        ids = _list_ids(math_key(ca))
+        if ids and ids == _list_ids(math_key(cb)):
+            return True
+        return signature(ca) == signature(cb) and similarity_score(ca, cb) >= 0.9
     return answer_key(a) == answer_key(b)
+
+
+def agrees(row, name):
+    """Did this model vote for the final answer? Uses the stored vote keys when available."""
+    keys = row.get("keys") or {}
+    if name in keys and row.get("final_key") is not None:
+        return keys[name] == row["final_key"]
+    return same_answer((row.get("answers") or {}).get(name), row.get("final") or "")
+
+
+def read_history():
+    """Skip damaged lines instead of losing the whole history."""
+    rows = []
+    try:
+        with open(HISTORY_FILE, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(row, dict):
+                    rows.append(row)
+    except OSError:
+        pass
+    return rows
 
 
 def load_dynamic_weights(min_samples=8):
     DYN_MULT.clear()
-    try:
-        with open(HISTORY_FILE, encoding="utf-8") as f:
-            rows = [json.loads(line) for line in f if line.strip()]
-    except Exception:
-        return
     per = {}
-    for r in rows:
+    for r in read_history():
         if "correct" not in r:
             continue
-        final = r.get("final") or ""
-        for name, ans in r.get("answers", {}).items():
+        for name in r.get("answers", {}):
             if "#" in name or name in WEIGHTS_LOCAL:
                 continue
-            same = bool(ans) and same_answer(ans, final)
+            same = agrees(r, name)
             d = per.setdefault(name, [0, 0])
             if r["correct"]:
                 d[0 if same else 1] += 1
@@ -709,23 +1146,18 @@ def load_dynamic_weights(min_samples=8):
 
 
 def stats_text():
-    try:
-        with open(HISTORY_FILE, encoding="utf-8") as f:
-            rows = [json.loads(line) for line in f if line.strip()]
-    except FileNotFoundError:
-        return "No data yet. Solve a few questions first."
+    rows = read_history()
     if not rows:
-        return "History is empty."
+        return "No data yet. Solve a few questions first."
     solved = [r for r in rows if "correct" not in r]
     labeled = [r for r in rows if "correct" in r]
     per = {}
     for r in solved:
-        final = r.get("final") or ""
         for name, ans in r.get("answers", {}).items():
             s = per.setdefault(name, {"n": 0, "agree": 0, "odd": 0, "lat": []})
             s["n"] += 1
             s["lat"].append(r.get("latency", {}).get(name, 0))
-            if ans and same_answer(ans, final):
+            if agrees(r, name):
                 s["agree"] += 1
             elif not OPTION_RE.match(ans or ""):
                 s["odd"] += 1
@@ -742,10 +1174,9 @@ def stats_text():
     ok = {}
     final_right = 0
     for r in labeled:
-        final = r.get("final") or ""
         final_right += 1 if r["correct"] else 0
-        for name, ans in r.get("answers", {}).items():
-            same = bool(ans) and same_answer(ans, final)
+        for name in r.get("answers", {}):
+            same = agrees(r, name)
             d = ok.setdefault(name, [0, 0])
             if r["correct"]:
                 d[0 if same else 1] += 1
@@ -763,7 +1194,7 @@ def stats_text():
     return "\n".join(out)
 
 
-def _tx_one(keys, cand, b64):
+def _tx_one(keys, cand, b64, cooldown):
     content = [
         {"type": "text", "text": TRANSCRIBE_PROMPT},
         {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
@@ -771,14 +1202,17 @@ def _tx_one(keys, cand, b64):
     prov, model, _ = cand
     try:
         _n, text, _dt = call_llm(prov, keys[prov], model, [{"role": "user", "content": content}], raw=True)
+    except RateLimited as e:
+        cooldown[e.name] = time.time() + e.wait
+        return None
     except Exception:
         return None
-    if text and len(text.strip()) > 20 and not REFUSAL.search(text[:200]):
+    if text and len(text.strip()) > 20 and not is_refusal(text):
         return text.strip()
     return None
 
 
-def transcribe(keys, vision, b64, hedge=2.5, limit=20):
+def transcribe(keys, vision, b64, cooldown, hedge=2.5, limit=20):
     if not vision:
         return None
     ex = ThreadPoolExecutor(max_workers=len(vision))
@@ -789,7 +1223,7 @@ def transcribe(keys, vision, b64, hedge=2.5, limit=20):
             if not futs:
                 if nxt >= len(vision):
                     return None
-                futs.add(ex.submit(_tx_one, keys, vision[nxt], b64))
+                futs.add(ex.submit(_tx_one, keys, vision[nxt], b64, cooldown))
                 nxt += 1
             timeout = hedge if nxt < len(vision) else max(0.1, end - time.time())
             done, futs = wait(futs, timeout=timeout, return_when=FIRST_COMPLETED)
@@ -798,11 +1232,24 @@ def transcribe(keys, vision, b64, hedge=2.5, limit=20):
                 if r:
                     return r
             if not done and nxt < len(vision):
-                futs.add(ex.submit(_tx_one, keys, vision[nxt], b64))
+                futs.add(ex.submit(_tx_one, keys, vision[nxt], b64, cooldown))
                 nxt += 1
         return None
     finally:
         ex.shutdown(wait=False, cancel_futures=True)
+
+
+class Once:
+    """Run an expensive function once, even when several threads ask at the same time."""
+
+    def __init__(self, fn):
+        self._fn, self._lock, self._done, self._value = fn, threading.Lock(), False, None
+
+    def __call__(self):
+        with self._lock:
+            if not self._done:
+                self._value, self._done = self._fn(), True
+            return self._value
 
 
 # ---------- UI ----------
@@ -819,6 +1266,8 @@ class App:
         self._tick = 0
         self.q = queue.Queue()
         self.running = threading.Event()
+        self._worker = None
+        self._cache_key = None
         self.opts = {}
         self.selecting = False
         self.region = self.cfg.get("region")
@@ -836,7 +1285,7 @@ class App:
         self.root.after(100, self._poll)
         self.ollama_name = None
         self._ol_names = []
-        self._cache, self._img_hash = {}, None
+        self._cache = {}
         load_dynamic_weights()
         threading.Thread(target=self._ollama_init, daemon=True).start()
         threading.Thread(target=self._bg_refresh, daemon=True).start()
@@ -846,8 +1295,8 @@ class App:
             self.log("No result to grade yet.")
             return
         log_history({**self.last, "correct": bool(ok), "labeled_at": time.strftime("%Y-%m-%d %H:%M:%S")})
-        if not ok and self._img_hash:
-            self._cache.pop(self._img_hash, None)
+        if not ok and self._cache_key:
+            self._cache.pop(self._cache_key, None)
         self.log(f"Recorded: {'CORRECT' if ok else 'WRONG'} for '{self.last['final'][:40]}'")
         load_dynamic_weights()
         self.last = None
@@ -898,7 +1347,7 @@ class App:
                 self.log("Ollama: ready.")
             except Exception as e:
                 self.log(f"Ollama failed to load model: {e}")
-        self.root.after(0, self._refresh_key_label)
+        self.q.put(("keys", None))
 
     def _btn_label(self, running=False):
         hk = self.hotkey.upper()
@@ -906,23 +1355,33 @@ class App:
 
     def _bind_hotkey(self, new_key):
         new_key = (new_key or "`").strip().lower()
-        if self._hotkey_ref is not None:
+
+        def add(key):
+            return keyboard.add_hotkey(key, lambda: self.root.after(0, self.toggle), suppress=True)
+
+        had_old = self._hotkey_ref is not None
+        if had_old:
             try:
                 keyboard.remove_hotkey(self._hotkey_ref)
             except Exception:
                 pass
             self._hotkey_ref = None
         try:
-            self._hotkey_ref = keyboard.add_hotkey(
-                new_key, lambda: self.root.after(0, self.toggle), suppress=True
-            )
-            self.hotkey = new_key
-            self.cfg["hotkey"] = new_key
-            save_cfg(self.cfg)
-            self.btn.config(text=self._btn_label(self.running.is_set()))
-            self.log(f"Active hotkey: {self.hotkey.upper()}")
+            self._hotkey_ref = add(new_key)
         except Exception as e:
             self.log(f"Could not bind key '{new_key}': {e}")
+            if had_old:
+                try:
+                    self._hotkey_ref = add(self.hotkey)
+                    self.log(f"Kept previous hotkey: {self.hotkey.upper()}")
+                except Exception:
+                    pass
+            return
+        self.hotkey = new_key
+        self.cfg["hotkey"] = new_key
+        save_cfg(self.cfg)
+        self.btn.config(text=self._btn_label(self.running.is_set()))
+        self.log(f"Active hotkey: {self.hotkey.upper()}")
 
     def _style(self):
         st = ttk.Style()
@@ -1355,6 +1814,8 @@ class App:
                     self.status.config(text=val)
                 elif kind == "answer":
                     self.set_answer(val)
+                elif kind == "keys":
+                    self._refresh_key_label()
                 elif kind == "done":
                     self.btn.config(text=self._btn_label(False), bg=BRICK)
         except queue.Empty:
@@ -1375,6 +1836,9 @@ class App:
             if self.sound_var.get():
                 sfx("stop")
             return
+        if self._worker is not None and self._worker.is_alive():
+            self.log("Still stopping, try again in a moment.")
+            return
         use_region = self.capture_var.get() == CAPTURE_MODES[1]
         if use_region and not self.region:
             self.select_region(then=self.toggle)
@@ -1383,20 +1847,25 @@ class App:
         if not any(v for k, v in keys.items() if k != "ollama"):
             self.log("No API key set. Only local Ollama will be used, if available.")
 
+        try:
+            delay = min(30.0, max(0.5, float(self.delay_var.get())))
+        except (tk.TclError, ValueError):
+            delay = 1.5
         self.opts = {
             "keys": keys,
             "region": self.region if use_region else None,
             "model": self.model_var.get(),
             "mode": self.mode_var.get(),
             "loop": self.loop_var.get(),
-            "delay": float(self.delay_var.get()),
+            "delay": delay,
             "sound": self.sound_var.get(),
         }
         if self.opts["sound"]:
             sfx("start")
         self.running.set()
         self.btn.config(text=self._btn_label(True), bg=BRICK_RUN)
-        threading.Thread(target=self.worker, daemon=True).start()
+        self._worker = threading.Thread(target=self.worker, daemon=True)
+        self._worker.start()
 
     def worker(self):
         try:
@@ -1426,7 +1895,7 @@ class App:
         box.insert("end", stats_text())
         box.config(state="disabled")
 
-    def _solve_text(self, prov, model, key, tx_future, img):
+    def _solve_text(self, prov, model, key, tx_future, ocr, min_timeout):
         text = None
         if tx_future is not None:
             try:
@@ -1434,12 +1903,21 @@ class App:
             except Exception:
                 text = None
         if not text:
-            text = ocr_fallback(img)
+            text = ocr()
         if not text:
             raise RuntimeError(f"{prov}/{model}: no question text (needs vision/OCR)")
+        if not self.running.is_set():
+            raise RuntimeError(f"{prov}/{model}: stopped")
         return call_llm(
-            prov, key, model, [{"role": "user", "content": f"{text_prompt(text)}\n\n{text}"}]
+            prov, key, model, [{"role": "user", "content": f"{text_prompt(text)}\n\n{text}"}],
+            min_timeout=min_timeout,
         )
+
+    def _note_limit(self, future):
+        """Record cooldowns even for requests that finish after we stopped waiting for them."""
+        if not future.cancelled() and isinstance(future.exception(), RateLimited):
+            e = future.exception()
+            self.cooldown[e.name] = time.time() + e.wait
 
     def _hide_and_grab(self, region=None):
         ev = threading.Event()
@@ -1459,27 +1937,12 @@ class App:
         finally:
             self.root.after(0, lambda: self.root.attributes("-alpha", 1.0))
 
-    def solve_once(self):
-        o = self.opts
-        keys = o["keys"]
-        sel = MODELS[o["model"]]
-        img = self._hide_and_grab(o["region"])
-        self._img_hash = hashlib.md5(img.tobytes()).hexdigest()
-        hit = self._cache.get(self._img_hash)
-        if hit and o["mode"] != MODES[2] and time.time() - hit["t"] < 600:
-            self.q.put(("answer", hit["winner"]))
-            self.q.put(("status", "Done." + hit["note"] + " · from cache (same screen)"))
-            self.last = {"final": hit["winner"], "answers": hit["answers"], "latency": {}, "mode": o["mode"],
-                         "t": time.strftime("%Y-%m-%d %H:%M:%S"), "secs": 0}
-            if o["sound"]:
-                sfx("ok")
-            return
+    def _pick_models(self, sel, keys):
         ol = self.ollama_target()
         if sel is not None and sel[0] == "ollama":
-            sel = ol
-            if sel is None:
+            if ol is None:
                 self.log("Ollama is not running or has no model (open Ollama, run: ollama pull llava).")
-            targets = [sel] if sel else []
+            targets = [ol] if ol else []
         elif sel is None:
             targets = ALL_TARGETS + ([ol] if ol else [])
         else:
@@ -1495,96 +1958,150 @@ class App:
                 if sel is not None:
                     self.log(f"{name}: rate limited, skipping (~{int(self.cooldown[name] - now)}s left)")
                 continue
-            if kind == "text" and not HAS_OCR:
-                continue
             usable.append((prov, model, kind))
 
-        if sel is None:
-            main = [t for t in usable if f"{t[0]}/{t[1]}" not in BACKUP]
-            if len(main) >= 2:
-                usable = main
-            elif usable != main:
-                self.log("Main models unavailable, using backup models/Ollama...")
+        # Text models need the question as text: from local OCR, or transcribed by a vision model.
+        def readable(models):
+            if HAS_OCR or any(t[2] == "vision" for t in models):
+                return models
+            return [t for t in models if t[2] != "text"]
 
+        if sel is None:
+            main = readable([t for t in usable if f"{t[0]}/{t[1]}" not in BACKUP])
+            if len(main) >= 2:
+                return main
+            if any(f"{t[0]}/{t[1]}" in BACKUP or t[0] == "ollama" for t in usable):
+                self.log("Main models unavailable, using backup models/Ollama...")
+        return readable(usable)
+
+    def _verify(self, keys, tx_text):
+        """Tie-breaker: ask the strongest text model to check every choice."""
+        try:
+            _n, ans, _dt = call_llm(
+                "groq", keys["groq"], STRONG.split("/", 1)[1],
+                [{"role": "user", "content": text_prompt(tx_text) + "\nCheck EVERY choice one by one "
+                  "(rule out wrong ones), then pick the single correct answer.\n\n" + tx_text}],
+            )
+        except RateLimited as e:
+            self.cooldown[e.name] = time.time() + e.wait
+            self.log(f"[verify paused] {e}")
+            return None
+        except Exception as e:
+            self.log(f"[verify error] {e}")
+            return None
+        return ans if valid_answer(ans) and OPTION_RE.match(ans) else None
+
+    def solve_once(self):
+        o = self.opts
+        keys = o["keys"]
+        race = o["mode"] == MODES[0]
+        strict = o["mode"] == MODES[2]
+        img = self._hide_and_grab(o["region"])
+
+        cache_key = (hashlib.md5(img.tobytes()).hexdigest(), o["model"])
+        self._cache_key = cache_key
+        now = time.time()
+        self._cache = {k: v for k, v in self._cache.items() if now - v["t"] < 600}
+        hit = self._cache.get(cache_key)
+        if hit and not strict:
+            self.q.put(("answer", hit["rec"]["final"]))
+            self.q.put(("status", "Done." + hit["note"] + " · from cache (same screen)"))
+            self.last = {**hit["rec"], "latency": {}, "mode": o["mode"],
+                         "t": time.strftime("%Y-%m-%d %H:%M:%S"), "secs": 0}
+            if o["sound"]:
+                sfx("ok")
+            return
+
+        usable = self._pick_models(MODELS[o["model"]], keys)
         if not usable:
             self.q.put(("answer", "—"))
             self.q.put(("status", "No model is available right now."))
-            self.log("All models are missing keys, offline or rate limited.")
+            self.log("All models are missing keys, offline, rate limited, or text-only with no vision model/OCR.")
             if o["sound"]:
                 sfx("fail")
             self.running.clear()
             return
 
-        pool = ThreadPoolExecutor(max_workers=8)
-        jobs = []
-        fut_name = {}
-        t_run = time.time()
-
-        def submit(prov, model, content):
-            f = pool.submit(
-                call_llm, prov, keys[prov], model, [{"role": "user", "content": content}]
-            )
-            fut_name[f] = f"{prov}/{model}"
-            jobs.append(f)
-
         vision = [t for t in usable if t[2] == "vision"]
         texts = [t for t in usable if t[2] == "text"]
         cloud_vision = [t for t in vision if t[0] != "ollama"]
-        b64 = None
-        if vision:
-            b64 = to_b64(img)
-            b64_small = to_b64(img, 1024, 0)
-            for prov, model, _ in vision:
-                data = b64_small if prov == "ollama" else b64
-                submit(prov, model, [
-                    {"type": "text", "text": VISION_PROMPT},
-                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{data}"}},
-                ])
+        deadline = STRICT_DEADLINE if strict else HARD_DEADLINE
+        min_timeout = STRICT_DEADLINE if strict else 0
+
+        # one worker per model + one for transcription, so nothing waits in a queue
+        pool = ThreadPoolExecutor(max_workers=len(usable) + 1)
+        fut_name = {}
+        t_run = time.time()
+
+        def submit(name, fn, *args, **kwargs):
+            f = pool.submit(fn, *args, **kwargs)
+            f.add_done_callback(self._note_limit)
+            fut_name[f] = name
+
+        b64 = to_b64(img) if cloud_vision else None
+        b64_small = to_b64(img, 1024, 0) if len(vision) > len(cloud_vision) else None
+        for prov, model, _ in vision:
+            data = b64_small if prov == "ollama" else b64
+            submit(f"{prov}/{model}", call_llm, prov, keys[prov], model, [{"role": "user", "content": [
+                {"type": "text", "text": VISION_PROMPT},
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{data}"}},
+            ]}], min_timeout=min_timeout)
 
         tx_future = None
-        if texts or (vision and o["mode"] != MODES[0]):
-            if vision:
-                def _rank(t):
-                    if t[0] == "gemini" and "3.5" not in t[1]:
-                        return 0
-                    return 1 if t[0] == "groq" else (2 if t[0] == "gemini" else 3)
+        if vision and (texts or not race):
+            def _rank(t):
+                if t[0] == "gemini" and "3.5" not in t[1]:
+                    return 0
+                return 1 if t[0] == "groq" else (2 if t[0] == "gemini" else 3)
 
-                tx_list = sorted(cloud_vision, key=_rank) or vision
-                tx_b64 = b64 if cloud_vision else b64_small
-                tx_future = pool.submit(transcribe, keys, tx_list, tx_b64)
+            tx_list = sorted(cloud_vision, key=_rank) or vision
+            tx_future = pool.submit(transcribe, keys, tx_list, b64 if cloud_vision else b64_small, self.cooldown)
 
-        if texts:
-            for prov, model, _ in texts:
-                f = pool.submit(self._solve_text, prov, model, keys[prov], tx_future, img)
-                fut_name[f] = f"{prov}/{model}"
-                jobs.append(f)
+        ocr = Once(lambda: ocr_fallback(img))
+        for prov, model, _ in texts:
+            submit(f"{prov}/{model}", self._solve_text, prov, model, keys[prov], tx_future, ocr, min_timeout)
 
-        race = o["mode"] == MODES[0]
-        strict = o["mode"] == MODES[2]
-        agree_n = 0
+        def transcript(timeout=0):
+            if tx_future is None:
+                return None
+            try:
+                return tx_future.result(timeout=timeout)
+            except Exception:
+                return None
+
         answers, winner, note = [], None, ""
-        counts = Counter()
         early_top = None
-        launched = {f"{p}/{m}" for p, m, _ in usable}
-        pending = set(launched)
-        score_now = Counter()
-        providers_for = {}
+        pending = set(fut_name.values())
         raw, lat = {}, {}
 
         self.q.put(("answer", "…"))
         self.q.put(("status", "Asking AI..."))
 
         has_local = any(t[0] == "ollama" for t in usable)
-        for fut in iter_done(
-            jobs,
-            STRICT_DEADLINE if strict else (60 if has_local else HARD_DEADLINE),
-            stop_when=lambda: bool(answers) and time.time() - t_run > (STRICT_DEADLINE if strict else HARD_DEADLINE),
-        ):
-            pending.discard(fut_name.get(fut))
+        limit = deadline if strict or not has_local else 60
+        for fut in iter_done(list(fut_name), limit):
+            if not self.running.is_set():
+                break
+            if fut is None:  # periodic tick
+                elapsed = time.time() - t_run
+                if answers and elapsed > deadline:
+                    break
+                if race or strict or not pending:
+                    continue
+                slow = elapsed > 6.0
+                if tx_future is not None and not tx_future.done() and not slow:
+                    continue  # wait for the choice list before trusting choice numbers
+                stop = early_stop(answers, parse_options(transcript()), pending, slow)
+                if stop:
+                    early_top = stop[0]
+                    self.log(f"-> {stop[1]}, stopping early!")
+                    break
+                continue
+
+            pending.discard(fut_name[fut])
             try:
                 name, ans, dt = fut.result()
             except RateLimited as e:
-                self.cooldown[e.name] = time.time() + e.wait
                 self.log(f"[paused] {e}")
                 continue
             except Exception as e:
@@ -1593,9 +2110,8 @@ class App:
 
             raw[name] = ans
             lat[name] = round(dt, 2)
-
             if not valid_answer(ans):
-                self.log(f"[skipped] {name} -> {ans[:55]}...")
+                self.log(f"[skipped] {name} -> {str(ans)[:55]}...")
                 continue
 
             self.log(f"{name:<34} -> {ans}  ({dt:.2f}s)")
@@ -1604,113 +2120,65 @@ class App:
                 winner = ans
                 break
 
-            opts_now = (
-                parse_options(tx_future.result())
-                if tx_future is not None
-                and tx_future.done()
-                and not tx_future.exception()
-                and tx_future.result()
-                else {}
-            )
-            k = vote_key(ans, opts_now)
-            weak = name.split("/")[0] in WEAK_PROVIDERS
-            if not weak:
-                counts[k] += 1
-                providers_for.setdefault(k, set()).add(name.split("/")[0])
-            else:
-                providers_for.setdefault(k, set())
-            score_now[k] += wt(name)
-
-            slow = time.time() - t_run > 6.0
-            strong_ok = STRONG not in pending or slow
-            indep_ok = len(providers_for[k]) >= 2 or (slow and counts[k] >= EARLY_STOP_AGREE)
-            if not strict and counts[k] >= EARLY_STOP_AGREE and indep_ok and strong_ok:
-                early_top = k
-                self.log(f"-> {EARLY_STOP_AGREE} models chose '{k}', stopping early!")
-                break
-
-            ranked = score_now.most_common(2)
-            lead = ranked[0][1]
-            second = ranked[1][1] if len(ranked) > 1 else 0.0
-            remaining = sum(wt(n) for n in pending if not n.startswith("ollama/") and n.split("/")[0] not in WEAK_PROVIDERS)
-            if (
-                not strict
-                and len(answers) >= 2
-                and lead > second + remaining
-                and (len(providers_for.get(ranked[0][0], ())) >= 2 or slow)
-                and (STRONG not in pending or slow)
-            ):
-                early_top = ranked[0][0]
-                self.log(
-                    f"-> Outcome decided ('{early_top}' leads {lead:g} to {second:g}, "
-                    f"{remaining:g} points still pending), stopping early!"
-                )
-                break
-
         pool.shutdown(wait=False, cancel_futures=True)
+        if not self.running.is_set():
+            self.q.put(("answer", "—"))
+            self.q.put(("status", "Stopped."))
+            return
 
+        keys_by_model, top = {}, None
         if not race and answers:
-            opt_ans = [(n, a) for n, a in answers if OPTION_RE.match(a)]
-            free_ans = [(n, a) for n, a in answers if not OPTION_RE.match(a)]
-            if opt_ans and sum(wt(n) for n, _ in opt_ans) >= sum(wt(n) for n, _ in free_ans):
-                answers = opt_ans
-            opts = {}
-            if tx_future is not None:
-                try:
-                    opts = parse_options(tx_future.result(timeout=3))
-                except Exception:
-                    opts = {}
-            fixed = False
-            score = Counter()
-            keyed = []
-            for n, a in answers:
-                idx, content, changed = resolve_answer(a, opts)
-                if changed:
-                    fixed = True
-                k = vote_key(a, opts)
-                keyed.append((n, a, k))
-                score[k] += wt(n)
+            tx_text = transcript(3)
+            opts = parse_options(tx_text)
+            # prefer choice-style votes over free text when they carry at least as much weight
+            keyed, score = tally(answers, opts)
+            choice = [(n, a) for n, a, k in keyed if OPTION_RE.match(a) or (opts and k.isdigit())]
+            chosen = {n for n, _ in choice}
+            other_weight = sum(wt(n) for n, _ in answers if n not in chosen)
+            if choice and sum(wt(n) for n, _ in choice) >= other_weight:
+                keyed, score = tally(choice, opts)
+            fixed = any(resolve_answer(a, opts)[2] for _n, a, _k in keyed)
 
-            two = score.most_common(2)
+            def close_vote():
+                two = score.most_common(2)
+                return len(two) == 2 and two[0][1] - two[1][1] < 1.2
+
             if (
-                opts and len(two) == 2 and two[0][1] - two[1][1] < 1.2
+                opts and tx_text and close_vote()
                 and keys.get("groq") and self.cooldown.get(STRONG, 0) <= time.time()
             ):
-                try:
-                    tx_text = tx_future.result(timeout=0.1) if tx_future is not None else None
-                except Exception:
-                    tx_text = None
-                if tx_text:
-                    self.q.put(("status", "Close vote, verifying each choice..."))
-                    try:
-                        _n, vans, _dt = call_llm(
-                            "groq", keys["groq"], STRONG.split("/", 1)[1],
-                            [{"role": "user", "content": text_prompt(tx_text) + "\nCheck EVERY choice one by one "
-                              "(rule out wrong ones), then pick the single correct answer.\n\n" + tx_text}],
-                        )
-                        if valid_answer(vans) and OPTION_RE.match(vans):
-                            self.log(f"[verify] {STRONG} -> {vans}")
-                            kv = vote_key(vans, opts)
-                            score[kv] += WEIGHTS["groq/openai/gpt-oss-120b#verify"]
-                            keyed.append(("groq/openai/gpt-oss-120b#verify", vans, kv))
-                            raw["groq/openai/gpt-oss-120b#verify"] = vans
-                    except Exception as e:
-                        self.log(f"[verify error] {e}")
-            top = early_top if (early_top and early_top in score and not (two and len(two) == 2 and two[0][1] - two[1][1] < 1.2)) else score.most_common(1)[0][0]
+                self.q.put(("status", "Close vote, verifying each choice..."))
+                vans = self._verify(keys, tx_text)
+                if vans:
+                    self.log(f"[verify] {STRONG} -> {vans}")
+                    vname = STRONG + "#verify"
+                    kv = vote_key(vans, opts)
+                    score[kv] += WEIGHTS[vname]
+                    keyed.append((vname, vans, kv))
+                    raw[vname] = vans
+
+            top = early_top if early_top in score and not close_vote() else score.most_common(1)[0][0]
             by_weight = sorted(keyed, key=lambda x: (-wt(x[0]), -len(x[1])))
             winner = next(a for n, a, k in by_weight if k == top)
-            agree = sum(1 for n, a, k in keyed if k == top)
+            agree = sum(1 for _n, _a, k in keyed if k == top)
+            keys_by_model = {n: k for n, _a, k in tally([(n, a) for n, a in raw.items() if valid_answer(a)], opts)[0]}
 
             if opts and top.isdigit() and int(top) in opts:
                 winner = f"{top}) {opts[int(top)]}"
 
-            agree_n = agree
             note = f" ({agree}/{len(keyed)} models agree)"
             if opts and top.isdigit():
                 note += f" · choice #{top} from the top" + (", number corrected" if fixed else "")
             elif not opts:
                 note += " · no transcript, choice number counted by the models"
             self.log("Votes: " + ", ".join(f"{k}={v:g}" for k, v in score.most_common()))
+        else:
+            agree = 0
+
+        if not self.running.is_set():  # Stop pressed during verification
+            self.q.put(("answer", "—"))
+            self.q.put(("status", "Stopped."))
+            return
 
         if not winner:
             self.q.put(("answer", "—"))
@@ -1727,10 +2195,12 @@ class App:
             "answers": raw,
             "latency": lat,
         }
+        if top is not None:
+            rec["final_key"], rec["keys"] = top, keys_by_model
         log_history(rec)
         self.last = rec
-        if not race and agree_n >= 2:
-            self._cache[self._img_hash] = {"t": time.time(), "winner": winner, "note": note, "answers": raw}
+        if not race and agree >= 2:
+            self._cache[cache_key] = {"t": time.time(), "note": note, "rec": rec}
         self.q.put(("answer", winner))
         self.q.put(("status", "Done." + note))
         if o["sound"]:
