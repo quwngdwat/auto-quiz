@@ -1,0 +1,7 @@
+# API keys and personal data - never commit
+quiz_config.json
+quiz_history.jsonl
+
+__pycache__/
+*.pyc
+.venv/

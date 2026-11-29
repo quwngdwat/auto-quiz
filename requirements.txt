@@ -1,0 +1,6 @@
+mss
+requests
+keyboard
+pillow
+# optional, for OCR (also install Tesseract-OCR)
+pytesseract
