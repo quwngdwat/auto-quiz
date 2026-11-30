@@ -24,11 +24,12 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from difflib import SequenceMatcher
 from tkinter import font as tkfont
 from tkinter import ttk
+from typing import NamedTuple, Optional
 
 import keyboard
 import mss
 import requests
-from PIL import Image, ImageTk
+from PIL import Image, ImageChops, ImageTk
 
 HAS_OCR = False
 HAS_PYTESS = False
@@ -116,6 +117,7 @@ HISTORY_FILE = "quiz_history.jsonl"
 
 EARLY_STOP_AGREE = 3
 HARD_DEADLINE = 15
+ACCURATE_DEADLINE = 20  # the question is read twice before text models start
 
 HOTKEYS = [
     "`", "f1", "f2", "f4", "f8", "f9", "f10",
@@ -178,8 +180,28 @@ OLLAMA_VISION_HINTS = (
 )
 
 
+# local models that read screen text well (best first), and models that often misread it
+OLLAMA_GOOD_READERS = ("qwen3-vl", "qwen2.5vl", "qwen2-vl", "gemma3", "llama4", "mistral-small3", "minicpm-v")
+OLLAMA_WEAK_READERS = ("llava", "bakllava", "moondream")
+
+
+OLLAMA_TEXT_ONLY = ("gemma3:1b", "gemma3:270m", "gemma3n")  # match a vision hint but cannot see images
+
+
 def ollama_kind(model):
-    return "vision" if any(h in model.lower() for h in OLLAMA_VISION_HINTS) else "text"
+    low = model.lower()
+    if any(h in low for h in OLLAMA_TEXT_ONLY):
+        return "text"
+    return "vision" if any(h in low for h in OLLAMA_VISION_HINTS) else "text"
+
+
+def ollama_rank(model):
+    """Smaller is a better reader."""
+    low = model.lower()
+    for i, hint in enumerate(OLLAMA_GOOD_READERS):
+        if hint in low:
+            return i
+    return len(OLLAMA_GOOD_READERS) + any(h in low for h in OLLAMA_WEAK_READERS)
 
 
 def ollama_models():
@@ -226,10 +248,19 @@ WEIGHTS = {
 DYN_MULT = {}
 
 
+def is_weak(name):
+    """Models whose agreement alone should not settle a question."""
+    provider, _, model = name.partition("/")
+    return provider in WEAK_PROVIDERS or (
+        provider == "ollama" and any(h in model.lower() for h in OLLAMA_WEAK_READERS)
+    )
+
+
 def wt(name):
     if name in WEIGHTS_LOCAL:
         return WEIGHTS_LOCAL[name]
-    return WEIGHTS.get(name, 0.6 if name.startswith("ollama/") else 1.0) * DYN_MULT.get(name, 1.0)
+    default = (0.3 if is_weak(name) else 0.6) if name.startswith("ollama/") else 1.0
+    return WEIGHTS.get(name, default) * DYN_MULT.get(name, 1.0)
 
 
 BACKUP = {
@@ -248,28 +279,38 @@ NOTATION_RULES = (
     "Write each formula or matrix on ONE line. "
 )
 
+READING_RULES = (
+    "Read slowly and exactly before you answer. Use only the question, its tables, code, figures and choices; "
+    "ignore browser bars, menus, the taskbar, ads, timers and other windows. "
+    "If several questions are visible, take only the first one that is fully visible with all its choices. "
+    "Choices are numbered row by row (left to right, then top to bottom). "
+    "A choice that is already selected, ticked or highlighted is NOT a hint. "
+    "Look twice at negations (NOT, EXCEPT, FALSE, KHÔNG, SAI, NGOẠI TRỪ) and at look-alike characters "
+    "(0/O, 1/l/I, ≤/<, ∧/∨, ∪/∩, ⊂/⊆, σ/π, minus signs, decimal commas, exponents, subscripts, Vietnamese accents). "
+)
+
 VISION_PROMPT = (
     "There is a question on the screen. "
-    "If it is multiple choice (boxes or radio buttons arranged top to bottom or left to right): "
-    "count the choices in order as 1, 2, 3, 4... (matching A=1, B=2, C=3, D=4) "
-    "and reply with EXACTLY ONE LINE in the format: 'Number) Exact_text_of_the_answer' "
-    "(for example: '3) Tokyo' or '2) H₂O'). "
-    "KEEP all math symbols, LaTeX, formulas and codes in the answer unchanged, in the question's original language. "
-    + NOTATION_RULES +
+    + READING_RULES + NOTATION_RULES +
     "If there is a data table: check every row carefully before choosing. "
-    "If it is an open or fill-in-the-blank question: write only a short answer. "
-    "Do not explain."
+    "Reply with EXACTLY ONE LINE and nothing else.\n"
+    "Multiple choice (numbers 1, 2, 3, 4... match A, B, C, D...): 'ANSWER: Number) Exact_text_of_the_choice', "
+    "for example 'ANSWER: 3) Tokyo' or 'ANSWER: 2) H₂O'.\n"
+    "Open or fill-in-the-blank question: 'ANSWER: your short answer'.\n"
+    "KEEP all math symbols, LaTeX, formulas and codes unchanged, in the question's original language."
 )
 
 TEXT_PROMPT_HEAD = (
     "Solve the multiple-choice or open question below:\n"
+    "- Look twice at negations (NOT, EXCEPT, FALSE, KHÔNG, SAI, NGOẠI TRỪ).\n"
     "- If there are choices 1, 2, 3, 4 (or A, B, C, D): pick the correct one by its position (1, 2, 3, 4) "
-    "and reply with EXACTLY ONE LINE in the format: 'Number) Exact_text_of_the_answer'.\n"
+    "and reply with EXACTLY ONE LINE in the format: 'ANSWER: Number) Exact_text_of_the_answer'.\n"
     "- Keep symbols, formulas and codes exactly as written in the choices, in the question's original language, "
     "each formula on one line.\n"
-    "- If it is a short-answer question: write only a short answer.\n"
+    "- If it is a short-answer question: reply 'ANSWER: your short answer'.\n"
     "- For calculations: work carefully step by step before choosing.\n"
     "- For questions with data tables: check every row before choosing.\n"
+    "- The text was copied from a screen: [?] marks an unreadable character, [FIGURE] a picture only described.\n"
     "- If there is no question, or it can only be answered by seeing an image: write only 'CANNOT'.\n"
     "Do not explain."
 )
@@ -285,13 +326,18 @@ TRANSCRIBE_PROMPT = (
     "Transcribe EXACTLY the whole question on the screen as text, in its original language: "
     "the question, everything inside tables/figures/charts (one table row per line, columns separated by ' | ', "
     "including the table name), and the choices: ONE choice per line, "
-    "numbered 1), 2), 3), 4) in the order they appear from top to bottom, "
+    "numbered 1), 2), 3), 4) row by row (left to right, then top to bottom), "
     "even if the screen shows only radio buttons without numbers or letters. "
+    "Copy character by character: never correct, translate, shorten or complete anything. "
+    "If a character cannot be read, write [?] instead of guessing. "
+    "Ignore browser bars, menus, the taskbar, ads, timers and other windows. "
+    "If several questions are visible, transcribe only the first one that is fully visible with all its choices. "
+    "Do not mark which choice is selected or highlighted. "
     "Keep every math symbol (σ, Π, ⋈, ∧, ≥, ∫, Σ, √, ∞, ≤, ≠, ∈, ⊂, ∀, ∃, α, β, γ, δ, ε, θ, λ, μ, π, ρ, φ, ω...), "
     "keep all LaTeX formulas (\\frac, \\sqrt, ^, _, \\cdot...), "
     "keep codes, source code and subscripts. "
     + NOTATION_RULES +
-    "If there is a diagram or chart: describe its structure in text. "
+    "If the question depends on a picture, diagram or chart: put [FIGURE] on its own line and describe it. "
     "If there is code or SQL: copy it verbatim and keep line breaks. "
     "Only transcribe. Do not solve or comment."
 )
@@ -348,16 +394,22 @@ def save_cfg(cfg):
     os.replace(tmp, CONFIG_FILE)
 
 
-def crop_quiz_region(img):
+def crop_quiz_region(img, pad=28, tol=12):
+    """Trim only the plain margins around the content. Brightness never decides what is content,
+    so grey or coloured text (typical in dark themes) cannot be cut off."""
     try:
-        gray = img.convert("L")
-        mask = gray.point(lambda p: 255 if p > 160 else 0)
-        bbox = mask.getbbox()
+        rgb = img.convert("RGB")
+        w, h = rgb.size
+        corners = [rgb.getpixel(p) for p in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1))]
+        background, count = Counter(corners).most_common(1)[0]
+        if count < 2:
+            return img
+        r, g, b = ImageChops.difference(rgb, Image.new("RGB", rgb.size, background)).split()
+        differs = ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda p: 255 if p > tol else 0)
+        bbox = differs.getbbox()
         if bbox:
-            w, h = img.size
-            bw, bh = bbox[2] - bbox[0], bbox[3] - bbox[1]
-            if (bw * bh) > 0.08 * (w * h) and (bw * bh) < 0.92 * (w * h):
-                pad = 28
+            area = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])
+            if 0.01 * w * h < area < 0.92 * w * h:
                 return img.crop((
                     max(0, bbox[0] - pad),
                     max(0, bbox[1] - pad),
@@ -385,15 +437,30 @@ def grab(region=None):
     return crop_quiz_region(img)
 
 
-def to_b64(img, maxw=2000, minw=1400):
+MAX_IMAGE_CHARS = 3_800_000  # base64 length of one image, small enough for every provider
+
+
+def to_data_url(img, maxw=2000, minw=1400, limit=MAX_IMAGE_CHARS):
+    """Image -> data: URL. PNG keeps every pixel (JPEG smears small and coloured text);
+    only an image too big for the APIs falls back to JPEG."""
     if minw and img.width < minw:
         k = min(minw / img.width, 3)
         img = img.resize((int(img.width * k), int(img.height * k)), Image.LANCZOS)
     if img.width > maxw:
         img = img.resize((maxw, int(img.height * maxw / img.width)), Image.LANCZOS)
-    buf = io.BytesIO()
-    img.save(buf, format="JPEG", quality=92)
-    return base64.b64encode(buf.getvalue()).decode()
+    img = img.convert("RGB")
+
+    def encode(fmt, **options):
+        buf = io.BytesIO()
+        img.save(buf, format=fmt, **options)
+        return f"data:image/{fmt.lower()};base64,{base64.b64encode(buf.getvalue()).decode()}"
+
+    url = encode("PNG")
+    while len(url) > limit and img.width > 200:
+        url = encode("JPEG", quality=92, subsampling=0)  # subsampling=0: coloured edges stay sharp
+        if len(url) > limit:
+            img = img.resize((int(img.width * 0.85), int(img.height * 0.85)), Image.LANCZOS)
+    return url
 
 
 def ocr_fallback(img):
@@ -706,6 +773,12 @@ MARKED_RE = re.compile(
     r"(?:\\\(|[\s:=\*\(\[\$\-]){0,4}([1-6A-F])"
     r"(?!\w|[.,]\d|[\(\[\^_!%°²³¹⁰⁴-⁹]|\s*[+*/=×·÷^<>≤≥]|\s*[-−]\s*[\d(])"
 )
+# a line that states the final answer: "ANSWER: 3) Tokyo", "Final answer: B", "Đáp án đúng là: C"
+FINAL_RE = re.compile(
+    r"^[>#\s\-•*]{0,4}(?:final\s+answer|answer|đáp\s+án(?:\s+(?:đúng|cuối\s+cùng))?)"
+    r"(?:\s+(?:is|là))?\s*(?:\*\*)?\s*[:：]\s*(.*)$",
+    re.I,
+)
 OPTION_RE = re.compile(r"^(?:Option\s*)?[1-6](?:\)|$)")
 ANS_SPLIT = re.compile(r"^(?:Option\s*)?([1-6])(?:\)\s*(.*))?$", re.S)
 OPT_LINE = re.compile(r"^\s*([1-6])\s*(\)|[\.\:](?=\s))\s*(.+?)\s*$")
@@ -749,13 +822,23 @@ def boxed_answer(text):
     return content or None
 
 
+def strip_thinking(text):
+    """Drop reasoning blocks, also unclosed ones: reasoning is not the answer."""
+    return re.sub(r"<think>.*?(?:</think>|\Z)", "", text or "", flags=re.S).split("</think>")[-1].strip()
+
+
 def parse_answer(text):
-    t = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S).strip()
-    t = join_math_lines(t)
+    t = join_math_lines(strip_thinking(text))
     lines = [strip_markdown(ln) for ln in t.splitlines() if not ln.strip().startswith("```")]
     lines = [ln for ln in lines if ln and ln not in ("**", "***", "---")]
     if not lines:
         return None
+    # an explicit final-answer line wins over anything written before it
+    finals = [(i, m.group(1)) for i, ln in enumerate(lines) if (m := FINAL_RE.match(ln))]
+    if finals:
+        i, stated = finals[-1]
+        stated = strip_markdown(stated) or (lines[i + 1] if i + 1 < len(lines) else "")
+        return parse_answer(stated) if stated else None
     first = clean_display_text(lines[0])
     if len(lines) > 1 and re.search(r"(?i:answer|result|đáp án|kết quả|\bis|\blà)\s*:$", first):
         first = lines[1]  # "The result is:" followed by the formula
@@ -767,6 +850,19 @@ def parse_answer(text):
         idx = LETTER_TO_NUM.get(idx, idx)
         rest = (m.group(4) or "").strip()
         return f"{idx}) {rest}" if rest else f"Option {idx}"
+
+    # A reply that walks through the choices ("1) ... 2) ...") must not be read as "choice 1".
+    heads = [(i, h) for i, ln in enumerate(lines) if (h := match_head(ln)) and h.group(4)]
+    nums = [LETTER_TO_NUM.get(h.group(2).upper(), h.group(2)) for _i, h in heads]
+    if nums[:2] == ["1", "2"]:  # the list starts the numbered lines, it does not follow an answer
+        listed = [str(k) for k in range(1, len(nums))]
+        if nums[:-1] == listed and nums[-1] in listed:  # one full list, then the chosen line again
+            return numbered(heads[-1][1])
+        for ln in reversed(lines[heads[0][0] + 1:]):
+            said = None if match_head(ln) else MARKED_RE.search(ln)
+            if said:
+                return f"Option {LETTER_TO_NUM.get(said.group(1), said.group(1))}"
+        return None  # it never says which one: no vote is better than a wrong vote
 
     m = match_head(first)
     if m:
@@ -830,10 +926,11 @@ def call_llm(provider, key, model, messages, raw=False, min_timeout=0):
         body["reasoning_effort"] = "high" if "120b" in model else "medium"
         body["max_tokens"] = 4000 if "120b" in model else 2048
     if provider == "gemini":
+        del body["temperature"]  # Gemini 3.x: Google says to keep the default sampling settings
         body["reasoning_effort"] = "medium"
         body["max_tokens"] = 4096
     if raw:
-        body["max_tokens"] = 3000
+        body["max_tokens"] = 4096 if provider == "gemini" else 3000
         if "reasoning_effort" in body:
             body["reasoning_effort"] = "low"
 
@@ -844,7 +941,7 @@ def call_llm(provider, key, model, messages, raw=False, min_timeout=0):
     if is_qwen:
         body["reasoning_format"] = "hidden"
         body["reasoning_effort"] = "none" if raw else QWEN_EFFORT
-        body["temperature"] = 0.6
+        body["temperature"] = 0 if raw else 0.6  # copying text must not be creative
         body["max_tokens"] = 3000 if raw else 6000
 
     if provider == "cohere":
@@ -910,26 +1007,21 @@ def call_llm(provider, key, model, messages, raw=False, min_timeout=0):
     if provider == "cohere":
         blocks = (r.json().get("message") or {}).get("content") or []
         text = "".join(b_.get("text", "") for b_ in blocks if b_.get("type", "text") == "text")
+        if r.json().get("finish_reason") == "MAX_TOKENS":
+            choice = {"finish_reason": "length"}
     else:
         choice = (r.json().get("choices") or [{}])[0]
         text = (choice.get("message") or {}).get("content") or ""
 
-    if not (text or "").strip() and not raw:
-        why = (
-            "ran out of tokens while reasoning"
-            if choice.get("finish_reason") == "length"
-            else "empty or blocked response"
-        )
-        raise RuntimeError(f"{name}: {why}")
+    if choice.get("finish_reason") == "length":  # half a transcript or half an answer misleads the vote
+        raise RuntimeError(f"{name}: ran out of tokens, cut-off reply ignored")
     if raw:
-        return (
-            name,
-            re.sub(r"<think>.*?</think>", "", text or "", flags=re.S).strip(),
-            time.time() - t0,
-        )
+        return name, strip_thinking(text), time.time() - t0
+    if not (text or "").strip():
+        raise RuntimeError(f"{name}: empty or blocked response")
     ans = parse_answer(text)
     if not ans:
-        raise RuntimeError(f"{name}: empty answer")
+        raise RuntimeError(f"{name}: no clear final answer in the reply")
     return name, ans, time.time() - t0
 
 
@@ -1033,31 +1125,35 @@ def vote_key(ans, opts):
     return str(idx) if idx is not None else answer_key(ans)
 
 
-def tally(answers, opts):
+def tally(answers, opts, scale=None):
     """answers = [(model, answer)] -> ([(model, answer, key)], weighted score per key).
     Always recomputed from scratch so every vote is keyed against the same transcript."""
     keyed = [(n, a, vote_key(a, opts)) for n, a in answers]
     score = Counter()
     for n, _a, k in keyed:
-        score[k] += wt(n)
+        score[k] += wt(n) * (scale or {}).get(n, 1.0)
     return keyed, score
 
 
-def early_stop(answers, opts, pending, slow):
+def early_stop(answers, opts, pending, slow, scale=None, readers=None):
     """Return (key, reason) when waiting longer is unlikely to change the result, else None."""
     if len(answers) < 2 or (STRONG in pending and not slow):
         return None
-    keyed, score = tally(answers, opts)
+    scale = scale or {}
+    keyed, score = tally(answers, opts, scale)
     ranked = score.most_common(2)
     top, lead = ranked[0]
     second = ranked[1][1] if len(ranked) > 1 else 0.0
-    strong = [n.split("/")[0] for n, _a, k in keyed if k == top and n.split("/")[0] not in WEAK_PROVIDERS]
+    agreeing = [n for n, _a, k in keyed if k == top and not is_weak(n)]
+    if readers and not any(n in readers for n in agreeing):
+        return None  # at least one model that saw the picture itself must agree
+    strong = [n.split("/")[0] for n in agreeing]
     independent = len(set(strong)) >= 2
     if len(strong) >= EARLY_STOP_AGREE and (independent or slow):
         return top, f"{len(strong)} models chose '{top}'"
     remaining = sum(
-        wt(n) for n in pending
-        if not n.startswith("ollama/") and n.split("/")[0] not in WEAK_PROVIDERS
+        wt(n) * scale.get(n, 1.0) for n in pending
+        if not n.startswith("ollama/") and not is_weak(n)
     )
     if lead > second + remaining and (independent or slow):
         return top, f"'{top}' leads {lead:g} to {second:g}, {remaining:g} points still pending"
@@ -1194,10 +1290,62 @@ def stats_text():
     return "\n".join(out)
 
 
-def _tx_one(keys, cand, b64, cooldown):
+class Reading(NamedTuple):
+    text: str
+    sure: Optional[bool]  # True: two models read the same; False: they differ; None: only one reading
+
+
+# "Câu 5 (1 điểm):" / "Question 5." - one model may copy the label and another leave it out
+_Q_LABEL = re.compile(
+    r"(?im)^[\W_]*(?:câu(?:\s+hỏi)?|question|bài)\s*(?:số\s*)?\d+\s*(?:\([^)\n]*\))?\s*[:.)\-]*"
+)
+_NEGATIONS = re.compile(r"(?<!\w)(?:không|chưa|sai|ngoại trừ|trừ|not|except|false|incorrect|never|cannot)(?!\w)", re.I)
+_FACTS = re.compile(
+    r"\d+(?:[.,]\d+)?|[Α-ω]|[=<>≤≥≠≈≡+×÷^%°√∛∜∫∮∂∇∞∈∉∋⊂⊆⊃⊇∪∩∖∅∀∃∄¬∧∨→←↔↦⇒⇐⇔⋈⋉⋊⊥∘⊕⊗ℝℕℤℚℂ]|(?<![^\W\d_])-(?=\s?\d)"
+)
+_LAYOUT_WORDS = frozenset("table bảng figure hình diagram chart options choices".split())
+_KEPT_LETTER = re.compile(r"(?m)^(\s*([1-6])\)\s+)\(?([A-F])[.)]\s+")  # "1) A. text": screen letter copied too
+
+
+def _reading_facts(transcript):
+    """What must not differ between two readings of one screen. Layout and math spelling are ignored."""
+    t = _Q_LABEL.sub(" ", unicodedata.normalize("NFC", transcript).replace("[FIGURE]", " "))
+    t = _KEPT_LETTER.sub(lambda m: m[1] if "ABCDEF".index(m[3]) == int(m[2]) - 1 else m[0], t)
+    k = math_key(t)
+    words = Counter(w for w in re.findall(r"[^\W_]+", k.casefold()) if w not in _LAYOUT_WORDS)
+    return Counter(_FACTS.findall(k)), len(_NEGATIONS.findall(k)), words, parse_options(t)
+
+
+def readings_agree(a, b):
+    """Same numbers, symbols, negations and choices, and no word read two different ways."""
+    facts_a, not_a, words_a, opts_a = _reading_facts(a)
+    facts_b, not_b, words_b, opts_b = _reading_facts(b)
+    if facts_a != facts_b or not_a != not_b or opts_a.keys() != opts_b.keys():
+        return False
+    if any(loose_key(opts_a[i]) != loose_key(opts_b[i]) for i in opts_a):
+        return False
+    only_a, only_b = words_a - words_b, words_b - words_a
+    if only_a and only_b:
+        return False
+    # words present in just one copy: a heading is fine, a missing sentence is not
+    longest = max(sum(words_a.values()), sum(words_b.values()))
+    return sum((only_a + only_b).values()) <= min(5, max(2, 0.1 * longest))
+
+
+def _more_complete(a, b):
+    """a, b = (preference rank, text) of two agreeing copies -> the fuller text, else the preferred model's."""
+    return max(a, b, key=lambda c: (sum(_reading_facts(c[1])[2].values()), -c[0]))[1]
+
+
+def is_doubtful(reading):
+    """The copied question may be wrong."""
+    return reading is not None and (reading.sure is False or "[?]" in reading.text)
+
+
+def _tx_one(keys, cand, image_url, cooldown):
     content = [
         {"type": "text", "text": TRANSCRIBE_PROMPT},
-        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+        {"type": "image_url", "image_url": {"url": image_url}},
     ]
     prov, model, _ = cand
     try:
@@ -1212,29 +1360,51 @@ def _tx_one(keys, cand, b64, cooldown):
     return None
 
 
-def transcribe(keys, vision, b64, cooldown, hedge=2.5, limit=20):
+def transcribe(keys, vision, image_url, cooldown, check=False, hedge=2.5, limit=20, patience=6):
+    """Copy the question on the screen as text -> Reading, or None. `vision` is in order of preference.
+    check=False: the first usable copy wins (a slow model is hedged with the next one).
+    check=True: two models must read the same thing; one more is asked when they differ."""
     if not vision:
         return None
+    check = check and len(vision) > 1
     ex = ThreadPoolExecutor(max_workers=len(vision))
-    end = time.time() + limit
-    futs, nxt = set(), 0
+    hard_end = time.time() + limit
+    end = hard_end
+    running, got = {}, []  # future -> preference rank; [(rank, text)]
+    nxt, hedge_at = 0, 0.0
+
+    def start():
+        nonlocal nxt, hedge_at
+        if nxt < len(vision):
+            running[ex.submit(_tx_one, keys, vision[nxt], image_url, cooldown)] = nxt
+            nxt += 1
+            hedge_at = time.time() + hedge * (2 if check else 1)
+
     try:
-        while time.time() < end:
-            if not futs:
-                if nxt >= len(vision):
-                    return None
-                futs.add(ex.submit(_tx_one, keys, vision[nxt], b64, cooldown))
-                nxt += 1
-            timeout = hedge if nxt < len(vision) else max(0.1, end - time.time())
-            done, futs = wait(futs, timeout=timeout, return_when=FIRST_COMPLETED)
+        start()
+        if check:
+            start()
+        while running and time.time() < end:
+            done, _ = wait(running, timeout=0.1, return_when=FIRST_COMPLETED)
             for f in done:
-                r = f.result()
-                if r:
-                    return r
-            if not done and nxt < len(vision):
-                futs.add(ex.submit(_tx_one, keys, vision[nxt], b64, cooldown))
-                nxt += 1
-        return None
+                rank, text = running.pop(f), f.result()
+                if not text:
+                    start()  # this model failed: bring in the next one
+                    continue
+                if not check:
+                    return Reading(text, None)
+                for other_rank, other in got:
+                    if readings_agree(text, other):
+                        return Reading(_more_complete((rank, text), (other_rank, other)), True)
+                got.append((rank, text))
+                if len(got) > 1:
+                    start()  # they differ: ask one more
+                end = min(hard_end, time.time() + patience)  # do not hold everything for a slow model
+            if not done and not got and time.time() >= hedge_at:
+                start()
+        if not got:
+            return None
+        return Reading(min(got)[1], False if len(got) > 1 else None)
     finally:
         ex.shutdown(wait=False, cancel_futures=True)
 
@@ -1315,9 +1485,8 @@ class App:
         if not names:
             return None
         pref = (self.cfg.get("ollama_model") or "").strip()
-        pick = pref if pref in names else next(
-            (n for n in names if ollama_kind(n) == "vision"), names[0]
-        )
+        vision = [n for n in names if ollama_kind(n) == "vision"]
+        pick = pref if pref in names else (min(vision, key=ollama_rank) if vision else names[0])
         return ("ollama", pick, ollama_kind(pick))
 
     def _bg_refresh(self):
@@ -1337,7 +1506,7 @@ class App:
     def _ollama_init(self):
         t = self.ollama_target(fresh=True)
         if not t:
-            self.log("Ollama is not running or has no model. Open Ollama, then run: ollama pull llava")
+            self.log("Ollama is not running or has no model. Open Ollama, then run: ollama pull qwen2.5vl")
         else:
             self.ollama_name = t[1]
             self.log(f"Ollama: using {t[1]} ({t[2]}), loading into RAM...")
@@ -1899,7 +2068,8 @@ class App:
         text = None
         if tx_future is not None:
             try:
-                text = tx_future.result(timeout=20)
+                reading = tx_future.result(timeout=22)
+                text = reading.text if reading else None
             except Exception:
                 text = None
         if not text:
@@ -1919,29 +2089,34 @@ class App:
             e = future.exception()
             self.cooldown[e.name] = time.time() + e.wait
 
+    def _set_alpha(self, value):
+        for win in [self.root, *self.root.winfo_children()]:
+            if isinstance(win, (tk.Tk, tk.Toplevel)):  # also the stats window
+                win.attributes("-alpha", value)
+
     def _hide_and_grab(self, region=None):
         ev = threading.Event()
 
         def _hide():
             try:
-                self.root.attributes("-alpha", 0.0)
+                self._set_alpha(0.0)  # the AI must not read our own windows
                 self.root.update_idletasks()
             finally:
                 ev.set()
 
         self.root.after(0, _hide)
         ev.wait(0.5)
-        time.sleep(0.06)
+        time.sleep(0.15)  # let the screen repaint without this app
         try:
             return grab(region)
         finally:
-            self.root.after(0, lambda: self.root.attributes("-alpha", 1.0))
+            self.root.after(0, lambda: self._set_alpha(1.0))
 
     def _pick_models(self, sel, keys):
         ol = self.ollama_target()
         if sel is not None and sel[0] == "ollama":
             if ol is None:
-                self.log("Ollama is not running or has no model (open Ollama, run: ollama pull llava).")
+                self.log("Ollama is not running or has no model (open Ollama, run: ollama pull qwen2.5vl).")
             targets = [ol] if ol else []
         elif sel is None:
             targets = ALL_TARGETS + ([ol] if ol else [])
@@ -1974,14 +2149,21 @@ class App:
                 self.log("Main models unavailable, using backup models/Ollama...")
         return readable(usable)
 
-    def _verify(self, keys, tx_text):
-        """Tie-breaker: ask the strongest text model to check every choice."""
+    def _verify(self, keys, tx_text, image_url=None, judge=None):
+        """Tie-breaker: check every choice again, with the strongest text model, or - when the copied
+        question is doubtful - with a vision model (`judge`) that looks at the picture itself."""
+        ask = "\nCheck EVERY choice one by one (rule out wrong ones), then pick the single correct answer."
+        if judge:
+            prov, model = judge
+            content = [
+                {"type": "text", "text": VISION_PROMPT + ask},
+                {"type": "image_url", "image_url": {"url": image_url}},
+            ]
+        else:
+            prov, model = "groq", STRONG.split("/", 1)[1]
+            content = text_prompt(tx_text) + ask + "\n\n" + tx_text
         try:
-            _n, ans, _dt = call_llm(
-                "groq", keys["groq"], STRONG.split("/", 1)[1],
-                [{"role": "user", "content": text_prompt(tx_text) + "\nCheck EVERY choice one by one "
-                  "(rule out wrong ones), then pick the single correct answer.\n\n" + tx_text}],
-            )
+            _n, ans, _dt = call_llm(prov, keys[prov], model, [{"role": "user", "content": content}])
         except RateLimited as e:
             self.cooldown[e.name] = time.time() + e.wait
             self.log(f"[verify paused] {e}")
@@ -2025,7 +2207,7 @@ class App:
         vision = [t for t in usable if t[2] == "vision"]
         texts = [t for t in usable if t[2] == "text"]
         cloud_vision = [t for t in vision if t[0] != "ollama"]
-        deadline = STRICT_DEADLINE if strict else HARD_DEADLINE
+        deadline = STRICT_DEADLINE if strict else (HARD_DEADLINE if race else ACCURATE_DEADLINE)
         min_timeout = STRICT_DEADLINE if strict else 0
 
         # one worker per model + one for transcription, so nothing waits in a queue
@@ -2038,24 +2220,26 @@ class App:
             f.add_done_callback(self._note_limit)
             fut_name[f] = name
 
-        b64 = to_b64(img) if cloud_vision else None
-        b64_small = to_b64(img, 1024, 0) if len(vision) > len(cloud_vision) else None
+        image_url = to_data_url(img) if cloud_vision else None
+        small_url = to_data_url(img, 1536, 0) if len(vision) > len(cloud_vision) else None
         for prov, model, _ in vision:
-            data = b64_small if prov == "ollama" else b64
+            data = small_url if prov == "ollama" else image_url
             submit(f"{prov}/{model}", call_llm, prov, keys[prov], model, [{"role": "user", "content": [
                 {"type": "text", "text": VISION_PROMPT},
-                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{data}"}},
+                {"type": "image_url", "image_url": {"url": data}},
             ]}], min_timeout=min_timeout)
 
         tx_future = None
         if vision and (texts or not race):
-            def _rank(t):
-                if t[0] == "gemini" and "3.5" not in t[1]:
-                    return 0
-                return 1 if t[0] == "groq" else (2 if t[0] == "gemini" else 3)
+            def _rank(t):  # both Gemini first: Groq's free tier has few tokens per minute for images
+                if t[0] == "gemini":
+                    return 1 if "3.5" in t[1] else 0
+                return 2 if t[0] == "groq" else 3
 
             tx_list = sorted(cloud_vision, key=_rank) or vision
-            tx_future = pool.submit(transcribe, keys, tx_list, b64 if cloud_vision else b64_small, self.cooldown)
+            tx_future = pool.submit(
+                transcribe, keys, tx_list, image_url or small_url, self.cooldown, check=not race
+            )
 
         ocr = Once(lambda: ocr_fallback(img))
         for prov, model, _ in texts:
@@ -2070,7 +2254,16 @@ class App:
                 return None
 
         answers, winner, note = [], None, ""
-        early_top = None
+        early_top, doubtful = None, False
+        readers = {f"{p}/{m}" for p, m, _k in vision}
+
+        def text_scale(reading):
+            """Text-only models cannot see the screen: trust them less when the copy may be wrong."""
+            if not any(n in readers for n, _a in answers):
+                return {}
+            if reading is None or is_doubtful(reading) or "[FIGURE]" in reading.text:
+                return {f"{p}/{m}": 0.5 for p, m, _k in texts}
+            return {}
         pending = set(fut_name.values())
         raw, lat = {}, {}
 
@@ -2089,9 +2282,13 @@ class App:
                 if race or strict or not pending:
                     continue
                 slow = elapsed > 6.0
-                if tx_future is not None and not tx_future.done() and not slow:
-                    continue  # wait for the choice list before trusting choice numbers
-                stop = early_stop(answers, parse_options(transcript()), pending, slow)
+                if tx_future is not None and not tx_future.done() and elapsed < 12.0:
+                    continue  # wait for the checked question text before trusting choice numbers
+                reading = transcript()
+                if is_doubtful(reading):
+                    continue  # shaky copy: hear every model that sees the picture
+                stop = early_stop(answers, parse_options(reading.text if reading else None), pending, slow,
+                                  text_scale(reading), readers)
                 if stop:
                     early_top = stop[0]
                     self.log(f"-> {stop[1]}, stopping early!")
@@ -2128,42 +2325,65 @@ class App:
 
         keys_by_model, top = {}, None
         if not race and answers:
-            tx_text = transcript(3)
+            # reading twice can take longer than answering: wait for it, still reacting to Stop
+            wait_until = max(time.time() + 3, t_run + deadline)
+            while tx_future and not tx_future.done() and time.time() < wait_until and self.running.is_set():
+                time.sleep(0.1)
+            reading = transcript()
+            tx_text = reading.text if reading else None
+            doubtful = is_doubtful(reading)
+            scale = text_scale(reading)
+
+            def weight(n):
+                return wt(n) * scale.get(n, 1.0)
+
+            if tx_text:
+                self.log("What the AI read:\n" + tx_text[:1500])
             opts = parse_options(tx_text)
             # prefer choice-style votes over free text when they carry at least as much weight
-            keyed, score = tally(answers, opts)
+            keyed, score = tally(answers, opts, scale)
             choice = [(n, a) for n, a, k in keyed if OPTION_RE.match(a) or (opts and k.isdigit())]
             chosen = {n for n, _ in choice}
-            other_weight = sum(wt(n) for n, _ in answers if n not in chosen)
-            if choice and sum(wt(n) for n, _ in choice) >= other_weight:
-                keyed, score = tally(choice, opts)
+            other_weight = sum(weight(n) for n, _ in answers if n not in chosen)
+            if choice and sum(weight(n) for n, _ in choice) >= other_weight:
+                keyed, score = tally(choice, opts, scale)
             fixed = any(resolve_answer(a, opts)[2] for _n, a, _k in keyed)
 
             def close_vote():
                 two = score.most_common(2)
                 return len(two) == 2 and two[0][1] - two[1][1] < 1.2
 
-            if (
-                opts and tx_text and close_vote()
-                and keys.get("groq") and self.cooldown.get(STRONG, 0) <= time.time()
-            ):
+            judge = None  # a doubtful copy is not checked by a text model but by looking again
+            if doubtful:
+                free = [t for t in cloud_vision if self.cooldown.get(f"{t[0]}/{t[1]}", 0) <= time.time()]
+                if free:
+                    judge = max(free, key=lambda t: wt(f"{t[0]}/{t[1]}"))[:2]
+                can_verify = judge is not None
+            else:
+                can_verify = bool(keys.get("groq")) and self.cooldown.get(STRONG, 0) <= time.time()
+
+            if opts and tx_text and can_verify and close_vote():
                 self.q.put(("status", "Close vote, verifying each choice..."))
-                vans = self._verify(keys, tx_text)
+                vans = self._verify(keys, tx_text, image_url, judge)
                 if vans:
-                    self.log(f"[verify] {STRONG} -> {vans}")
-                    vname = STRONG + "#verify"
+                    base = "/".join(judge) if judge else STRONG
+                    vname = base + "#verify"
+                    self.log(f"[verify] {base} -> {vans}")
                     kv = vote_key(vans, opts)
-                    score[kv] += WEIGHTS[vname]
+                    score[kv] += WEIGHTS.get(vname, wt(base))
                     keyed.append((vname, vans, kv))
                     raw[vname] = vans
 
             top = early_top if early_top in score and not close_vote() else score.most_common(1)[0][0]
-            by_weight = sorted(keyed, key=lambda x: (-wt(x[0]), -len(x[1])))
+            # shaky copy: show the wording of a model that saw the picture
+            by_weight = sorted(
+                keyed, key=lambda x: (doubtful and x[0].split("#")[0] not in readers, -weight(x[0]), -len(x[1]))
+            )
             winner = next(a for n, a, k in by_weight if k == top)
             agree = sum(1 for _n, _a, k in keyed if k == top)
             keys_by_model = {n: k for n, _a, k in tally([(n, a) for n, a in raw.items() if valid_answer(a)], opts)[0]}
 
-            if opts and top.isdigit() and int(top) in opts:
+            if opts and top.isdigit() and int(top) in opts and not doubtful:
                 winner = f"{top}) {opts[int(top)]}"
 
             note = f" ({agree}/{len(keyed)} models agree)"
@@ -2171,6 +2391,10 @@ class App:
                 note += f" · choice #{top} from the top" + (", number corrected" if fixed else "")
             elif not opts:
                 note += " · no transcript, choice number counted by the models"
+            if doubtful:
+                note += " · ⚠ question hard to read, check it yourself"
+            elif reading and reading.sure:
+                note += " · question read twice"
             self.log("Votes: " + ", ".join(f"{k}={v:g}" for k, v in score.most_common()))
         else:
             agree = 0
@@ -2199,7 +2423,7 @@ class App:
             rec["final_key"], rec["keys"] = top, keys_by_model
         log_history(rec)
         self.last = rec
-        if not race and agree >= 2:
+        if not race and agree >= 2 and not doubtful:
             self._cache[cache_key] = {"t": time.time(), "note": note, "rec": rec}
         self.q.put(("answer", winner))
         self.q.put(("status", "Done." + note))

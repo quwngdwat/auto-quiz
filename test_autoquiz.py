@@ -95,14 +95,15 @@ def outputs(app):
 def fake(monkeypatch, tmp_path):
     monkeypatch.setattr(aq, "HISTORY_FILE", str(tmp_path / "h.jsonl"))
     monkeypatch.setattr(aq, "HAS_OCR", False)
-    behaviour = {"delay": {}, "answer": {}, "raise": {}}
+    behaviour = {"delay": {}, "answer": {}, "raise": {}, "transcript": {}, "prompt": {}}
     calls = []
 
     def call_llm(provider, key, model, messages, raw=False, min_timeout=0):
         name = f"{provider}/{model}"
         if raw:
-            return name, TRANSCRIPT, 0.01
+            return name, behaviour["transcript"].get(name, TRANSCRIPT), 0.01
         calls.append(name)
+        behaviour["prompt"][name] = messages[0]["content"]
         time.sleep(behaviour["delay"].get(name, 0.05))
         if name in behaviour["raise"]:
             raise behaviour["raise"][name]
@@ -247,3 +248,200 @@ def test_latex_transcript_and_unicode_votes_end_to_end(fake, monkeypatch):
     assert out["answer"] == r"2) $$ \sigma_{a>1}(R) $$"  # shown exactly as written, not normalized
     assert "number corrected" in out["status"]
     assert set(app.last["keys"].values()) == {"2"}
+
+
+# ---------- reading the screen and the replies correctly ----------
+import base64
+import io
+
+from PIL import ImageChops, ImageDraw
+
+G31, G35, QWEN = "gemini/gemini-3.1-flash-lite", "gemini/gemini-3.5-flash-lite", "groq/qwen/qwen3.8-27b"
+
+
+def logs(app):
+    seen = []
+    while not app.q.empty():
+        seen.append(app.q.get())
+    return seen
+
+
+@pytest.mark.parametrize("raw,want", [
+    ("1) Osaka - sai\n2) Kyoto - sai\n3) Tokyo - đúng\nĐáp án: 3) Tokyo", "3) Tokyo"),
+    ("1) Osaka is wrong.\n2) Kyoto is wrong.\n3) Tokyo is right.\nSo the answer is 3.", "Option 3"),
+    ("1) Osaka\n2) Kyoto\n3) Tokyo\n4) Nara\n3) Tokyo", "3) Tokyo"),
+    ("Checking:\n1) Osaka - wrong\n2) Kyoto - wrong\n3) Tokyo - right\n4) Nara - wrong", None),
+    ("A. Osaka is wrong\nB. Kyoto is wrong\nANSWER: C", "Option 3"),
+    ("1) Osaka\n2) Kyoto\n3) Tokyo\n1) no\n2) no\n3) yes\n4) no", None),
+    ("3) Tokyo\nReason:\n1) capital\n2) largest city", "3) Tokyo"),
+    ("ANSWER: 2) H₂O", "2) H₂O"), ("**Final answer:** 4) Nara", "4) Nara"), ("ANSWER: Red, Blue", "Red, Blue"),
+    ("ANSWER:\n$x^2$", "$x^2$"), ("ANSWER: CANNOT", "CANNOT"), ("<think>1) Osaka", None),
+])
+def test_reply_is_not_misread(raw, want):
+    assert aq.parse_answer(raw) == want
+
+
+def test_auto_crop_keeps_muted_text():
+    img = Image.new("RGB", (1920, 1080), (13, 17, 23))
+    d = ImageDraw.Draw(img)
+    d.rectangle((500, 200, 1340, 460), fill=(230, 237, 243))   # bright text block
+    d.rectangle((500, 520, 1000, 545), fill=(139, 148, 158))   # muted last choice, darker than 160
+    out = aq.crop_quiz_region(img)
+    assert out.size == (840 + 1 + 56, 345 + 1 + 56)
+    assert (139, 148, 158) in {c for _n, c in out.getcolors()}
+
+
+def decode(url):
+    return Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1]))).convert("RGB")
+
+
+def test_screen_is_sent_without_loss():
+    img = Image.new("RGB", (1600, 400), "white")
+    ImageDraw.Draw(img).text((10, 10), "x^2 <= y_1", fill=(220, 0, 0))
+    url = aq.to_data_url(img)
+    assert url.startswith("data:image/png;base64,")
+    assert ImageChops.difference(img, decode(url)).getbbox() is None
+
+
+def test_oversized_image_is_still_accepted_by_the_apis():
+    url = aq.to_data_url(Image.effect_noise((1600, 900), 90).convert("RGB"), limit=300_000)
+    assert url.startswith("data:image/jpeg;base64,") and len(url) <= 300_000
+
+
+QUESTION = ("Cho bảng SinhVien:\nMaSV | HoTen | Diem\nSV01 | An | 8.5\nSV02 | Bình | 7\n"
+            "Truy vấn π_{HoTen}(σ_{Diem>8}(SinhVien)) trả về gì?\n1) {An}\n2) {Bình}\n3) {An, Bình}\n4) Rỗng")
+
+
+@pytest.mark.parametrize("other", [
+    "**Câu 5 (1 điểm):** " + QUESTION.replace("MaSV | HoTen | Diem", "| MaSV | HoTen | Diem |\n|---|---|---|"),
+    QUESTION.replace("π_{HoTen}(σ_{Diem>8}(SinhVien))", r"$\pi_{HoTen}(\sigma_{Diem > 8}(SinhVien))$"),
+    QUESTION.replace("1) ", "1) A. ").replace("2) ", "2) B. ").replace("3) ", "3) C. ").replace("4) ", "4) D. "),
+    "Table: SinhVien\n" + QUESTION,
+])
+def test_same_question_in_another_layout_agrees(other):
+    assert aq.readings_agree(QUESTION, other)
+
+
+@pytest.mark.parametrize("old,new", [
+    ("8.5", "6.5"), ("σ_", "π_"), ("Diem>8", "Diem≥8"), ("SV02 | Bình", "SV02 | Binh"), ("trả về", "không trả về"),
+    ("1) {An}\n2) {Bình}", "1) {Bình}\n2) {An}"), ("\n4) Rỗng", ""), ("SV02 | Bình | 7\n", ""), ("trả về", "xóa đi"),
+])
+def test_a_misread_is_noticed(old, new):
+    assert not aq.readings_agree(QUESTION, QUESTION.replace(old, new))
+
+
+def test_one_wrong_copy_is_outvoted(fake):
+    fake["transcript"][G31] = TRANSCRIPT.replace("capital", "largest port")   # the preferred reader is wrong
+    app = make_app(mode=2)
+    app.solve_once()
+    assert "largest port" not in fake["prompt"][aq.STRONG]
+    assert "capital of Japan" in fake["prompt"][aq.STRONG]
+    seen = logs(app)
+    assert any(k == "status" and "question read twice" in v for k, v in seen)
+    assert any(k == "log" and v.startswith("What the AI read:") for k, v in seen)
+
+
+def test_failed_reader_is_replaced(fake, monkeypatch):
+    inner = aq.call_llm
+
+    def call(p, k, m, msgs, raw=False, min_timeout=0):
+        if raw and f"{p}/{m}" == G31:
+            raise RuntimeError("cut-off reply")
+        return inner(p, k, m, msgs, raw=raw, min_timeout=min_timeout)
+
+    monkeypatch.setattr(aq, "call_llm", call)
+    r = aq.transcribe(KEYS, [("gemini", "gemini-3.1-flash-lite", "vision"), ("gemini", "gemini-3.5-flash-lite", "vision"),
+                             ("groq", "qwen/qwen3.8-27b", "vision")], "data:,", {}, check=True)
+    assert r.sure is True and r.text == TRANSCRIPT
+
+
+def test_doubtful_copy_lets_the_image_readers_win(fake):
+    for name, word in ((G31, "capital"), (G35, "port"), (QWEN, "island")):
+        fake["transcript"][name] = TRANSCRIPT.replace("capital", word)
+    fake["raise"][QWEN] = RuntimeError("down")          # vision 2.7 against text 3.35 at full weight
+    for name in (aq.STRONG, "groq/openai/gpt-oss-20b", "cohere/command-r-plus-08-2024", "cohere/command-r-08-2024"):
+        fake["answer"][name] = "1) Osaka"
+    app = make_app(mode=2, keys={**KEYS, "cohere": "k"})
+    app.solve_once()
+    assert aq.STRONG + "#verify" not in app.last["answers"]   # a doubtful copy is not "verified" from the copy
+    out = outputs(app)
+    assert out["answer"].startswith("3)")
+    assert "hard to read" in out["status"]
+    assert app._cache == {}
+
+
+def test_early_stop_needs_a_model_that_saw_the_picture():
+    text_only = [(aq.STRONG, "3) x"), ("groq/openai/gpt-oss-20b", "3) x"), ("openrouter/t", "3) x")]
+    assert aq.early_stop(text_only, {}, {G31}, False, readers={G31, G35}) is None
+    assert aq.early_stop(text_only + [(G31, "3) x")], {}, set(), False, readers={G31, G35})[0] == "3"
+
+
+def reply(finish, text):
+    class R:
+        status_code = 200
+
+        def json(self):
+            return {"choices": [{"finish_reason": finish, "message": {"content": text}}]}
+
+    return R()
+
+
+@pytest.mark.parametrize("raw", [True, False])
+def test_cut_off_reply_is_ignored(monkeypatch, raw):
+    monkeypatch.setattr(aq.SESSION, "post", lambda *a, **k: reply("length", "What is it?\n1) Osaka\n2) Ky"))
+    with pytest.raises(RuntimeError, match="cut-off"):
+        aq.call_llm("groq", "k", "qwen/qwen3.8-27b", [{"role": "user", "content": "x"}], raw=raw)
+
+
+def test_sampling_settings(monkeypatch):
+    sent = []
+    monkeypatch.setattr(aq.SESSION, "post", lambda url, headers, json, timeout: (sent.append(json), reply("stop", "3) x"))[1])
+    for provider, model, raw in (("gemini", "g", False), ("gemini", "g", True),
+                                 ("groq", "qwen/q", True), ("groq", "qwen/q", False)):
+        aq.call_llm(provider, "k", model, [{"role": "user", "content": "x"}], raw=raw)
+    assert "temperature" not in sent[0] and "temperature" not in sent[1]
+    assert sent[2]["temperature"] == 0 and sent[3]["temperature"] == 0.6
+
+
+def test_ollama_prefers_the_model_that_reads_best():
+    app = aq.App.__new__(aq.App)
+    app.cfg, app._ol_names = {}, ["llava:latest", "llama3.2-vision", "qwen2.5vl:7b"]
+    assert app.ollama_target()[1] == "qwen2.5vl:7b"
+    app._ol_names = ["gemma3:1b", "llava:latest"]        # gemma3:1b cannot see images
+    assert app.ollama_target()[1:] == ("llava:latest", "vision")
+    app._ol_names = ["llava:latest", "llama3.2-vision", "qwen2.5vl:7b"]
+    app.cfg = {"ollama_model": "llava:latest"}           # a pinned model is still respected
+    assert app.ollama_target()[1] == "llava:latest"
+    assert aq.is_weak("ollama/llava:latest") and aq.wt("ollama/llava:latest") < aq.wt("ollama/qwen2.5vl:7b")
+
+
+def test_slow_double_read_is_still_used(fake, monkeypatch):
+    inner = aq.call_llm
+
+    def call(p, k, m, msgs, raw=False, min_timeout=0):
+        if raw:
+            time.sleep(3.5)  # the vision answers arrive long before this
+        return inner(p, k, m, msgs, raw=raw, min_timeout=min_timeout)
+
+    monkeypatch.setattr(aq, "call_llm", call)
+    app = make_app(keys={**KEYS, "groq": ""})
+    app.solve_once()
+    assert "question read twice" in outputs(app)["status"]
+
+
+LONG = ("Một công ty quản lý kho hàng bằng cơ sở dữ liệu quan hệ gồm các bảng mô tả nhân viên, mặt hàng, "
+        "nhà cung cấp và phiếu nhập. Mỗi phiếu nhập do một nhân viên lập và có thể chứa nhiều mặt hàng. "
+        "Giá của mặt hàng được lưu theo từng lần nhập để theo dõi biến động theo thời gian. "
+        "Người quản trị muốn thiết kế lại lược đồ để tránh dư thừa dữ liệu khi cập nhật nhà cung cấp. "
+        "Cách tổ chức nào phù hợp nhất với yêu cầu đã nêu ở trên?\n1) Tách bảng\n2) Gộp bảng")
+
+
+def test_a_missing_sentence_in_a_long_question_is_noticed():
+    assert not aq.readings_agree(LONG, LONG.replace("Mỗi phiếu nhập do một nhân viên lập và có thể chứa nhiều mặt hàng. ", ""))
+
+
+def test_the_fuller_of_two_agreeing_copies_is_used(fake):
+    shorter = LONG.replace("đã nêu ở trên", "đã nêu")
+    fake["transcript"][G31], fake["transcript"][G35] = shorter, LONG   # the preferred model dropped two words
+    readers = [("gemini", "gemini-3.1-flash-lite", "vision"), ("gemini", "gemini-3.5-flash-lite", "vision")]
+    assert aq.transcribe(KEYS, readers, "data:,", {}, check=True) == aq.Reading(LONG, True)

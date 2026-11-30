@@ -28,10 +28,11 @@ Press one global hotkey to hide the window, capture your screen or a custom regi
 ## Features
 
 - **Stealth One-Key Capture** — Press a global hotkey (default `` ` ``) to hide the window (`alpha = 0.0`), capture the screen without blocking your view, and restore automatically. Press again while running to abort early.
-- **Flexible Capture Modes** — Auto-detects and crops the bright quiz area on your primary monitor (`monitors[1]`), or lets you drag-select a saved **Custom region** (`Esc` or right-click cancels).
+- **Flexible Capture Modes** — Captures your primary monitor (`monitors[1]`) and trims plain margins (never by brightness, so grey text in dark themes is kept), or lets you drag-select a saved **Custom region** (`Esc` or right-click cancels).
+- **Careful Reading** — Screens are sent as lossless PNG (JPEG only when very large). In *Accurate* and *Max* modes two models copy the question independently; if numbers, symbols, negations, words or choices differ, a third one is asked. When no two agree, text-only models count half, the tie-breaker looks at the picture again and the status line warns you. The copied question is shown in the log.
 - **Multi-Provider Parallel Voting** — Queries **Google Gemini**, **Groq**, **OpenRouter**, **Cohere**, and **Ollama (Local AI)** concurrently and aggregates answers via weighted voting.
 - **Math, Code & LaTeX Preserved** — Handles multiple-choice, tables, short-answer, SQL/code, and math/science problems. Keeps Unicode symbols (`σ, Π, ⋈, ∫, Σ, √, ≤, ≠...`) and LaTeX (`\frac`, `\sqrt`, etc.) intact. Equivalent notations (`\frac{1}{2}` vs `1/2`, `x^{2}` vs `x²`, `\leq` vs `≤`) merge when voting, while distinct symbols (`Σ` vs `σ`, `O(n)` vs `o(n)`) stay separate.
-- **Option Alignment & Tie-Breaking** — Transcribes numbered options (`1)`–`4)`), fuzzy-matches model replies against option text to fix off-by-one choices, and runs a `groq/openai/gpt-oss-120b#verify` tie-breaker when top two options are within `1.2` points.
+- **Option Alignment & Tie-Breaking** — Transcribes numbered options (`1)`–`4)`), fuzzy-matches model replies against option text to fix off-by-one choices, and runs a `groq/openai/gpt-oss-120b#verify` tie-breaker (a vision model if the copied question is doubtful) when top two options are within `1.2` points.
 - **Dynamic Accuracy Weighting** — Grade answers with **Correct** or **Wrong** to log feedback to `quiz_history.jsonl`. Once a model has `>= 8` graded questions, its voting weight auto-scales between `0.5x` and `1.6x`.
 - **Smart Cache & Cooldowns** — 10-minute MD5 screen cache for instant repeat hits, plus automatic cooldown tracking on HTTP `429`, `404`, and `5xx` errors.
 - **Quality-of-Life Extras** — Click any displayed answer to copy it to your clipboard, enable **Auto loop** (`0.5s`–`30s` delay), and enjoy non-blocking synthesized Windows audio cues.
@@ -46,20 +47,20 @@ flowchart TD
     B --> C{"10-min MD5 cache hit?\n(non-Max mode)"}
     C -- Yes --> Z["Return cached answer"]
     C -- No --> D["Parallel Vision Models\n(Gemini, Groq Qwen, Ollama, OpenRouter)"]
-    D --> E["Hedged Vision Transcription\n(or Tesseract-OCR fallback)"]
+    D --> E["Question copied by two models\n(third if they differ, Tesseract-OCR fallback)"]
     E --> F["Text-Only Models\n(GPT OSS 120B/20B, Cohere)"]
     D --> G["Option Alignment & Weighted Voting"]
     F --> G
     G --> H{"Top 2 within 1.2 pts?"}
-    H -- Yes --> I["gpt-oss-120b#verify tie-breaker"]
+    H -- Yes --> I["#verify tie-breaker"]
     H -- No --> J["Final Answer + Log to quiz_history.jsonl"]
     I --> J
 ```
 
 1. **Capture & Cache Check** — Sets window opacity to `0.0`, captures via `mss`, and checks the 10-minute in-memory MD5 cache (skipped in *Max accuracy* mode).
-2. **Parallel Vision & Transcription** — Queries vision models in parallel while a hedged transcription task extracts the question, tables, and numbered options (`1)`–`4)`).
+2. **Parallel Vision & Transcription** — Queries vision models in parallel while the question, tables, and numbered options (`1)`–`4)`) are copied as text (twice, outside *Fastest* mode).
 3. **Text-Only Solvers** — `gpt-oss-120b`, `gpt-oss-20b`, and Cohere solve from the vision transcript, falling back to local **Tesseract-OCR** if transcription fails.
-4. **Weighted Voting & Early Stopping** — Normalizes answers only for comparison (preserving displayed formatting). In *Accurate* mode, stops early once the leader has **3** non-weak model agreements across **2+** providers or an unbeatable lead (waiting up to `6s` for `gpt-oss-120b`).
+4. **Weighted Voting & Early Stopping** — Normalizes answers only for comparison (preserving displayed formatting). In *Accurate* mode, stops early once the leader has **3** non-weak model agreements across **2+** providers or an unbeatable lead (waiting up to `6s` for `gpt-oss-120b`), and only if at least one model that saw the picture agrees.
 
 ---
 
@@ -78,15 +79,17 @@ In **Auto (race all)** mode, Auto Solve queries all configured main models in pa
 | **Cohere** | `command-r-08-2024` | Text | `0.3` | Fast secondary text solver *(weak)* |
 | **OpenRouter** | `openrouter/free` | Vision | `1.0` | Auto-backup when `< 2` main models available |
 | **OpenRouter** | `google/gemma-3-27b-it:free` | Vision | `1.0` | Auto-backup when `< 2` main models available |
-| **Ollama (Local)** | `llava`, `gemma3`, `qwen2.5vl`, `qwen3-vl`, `llama4`, `moondream`, `minicpm-v`, `bakllava`, `mistral-small3` | Vision / Text | `0.6` | Offline on `127.0.0.1:11434` (`keep_alive: 30m`) |
+| **Ollama (Local)** | `llava`, `gemma3`, `qwen2.5vl`, `qwen3-vl`, `llama4`, `moondream`, `minicpm-v`, `bakllava`, `mistral-small3` | Vision / Text | `0.6` | Offline on `127.0.0.1:11434` (`keep_alive: 30m`); `llava`, `bakllava`, `moondream` weigh `0.3` |
 
 ### Solving Modes
 
-| Mode | Timeout | Early Stop | Tie-Breaker | Cache | Best For |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| **Fastest** | `15s` (`60s` w/ Ollama) | First valid answer | No | Read-only | Quick lookups |
-| **Accurate** *(default)* | `15s` (`60s` w/ Ollama) | Yes (`3` agrees, `2+` providers) | Yes (`< 1.2`) | Read & write (`10m`) | Everyday self-study |
-| **Max accuracy** | `35s` | Disabled | Yes (`< 1.2`) | Bypassed | Hard or disputed questions |
+| Mode | Timeout | Read twice | Early Stop | Tie-Breaker | Cache | Best For |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Fastest** | `15s` (`60s` w/ Ollama) | No | First valid answer | No | Read-only | Quick lookups |
+| **Accurate** *(default)* | `20s` (`60s` w/ Ollama) | Yes | Yes (`3` agrees, `2+` providers) | Yes (`< 1.2`) | Read & write (`10m`) | Everyday self-study |
+| **Max accuracy** | `35s` | Yes | Disabled | Yes (`< 1.2`) | Bypassed | Hard or disputed questions |
+
+Reading twice costs one extra API call per question (more when the copies differ), so free-tier rate limits are reached sooner.
 
 ---
 
@@ -154,8 +157,9 @@ Add keys via **Settings -> API KEYS -> Save keys** inside the app, or via enviro
 
 1. Install [Ollama](https://ollama.com) and pull a vision model:
    ```bash
-   ollama pull llava
+   ollama pull qwen2.5vl
    ```
+   `llava` also works but often misreads small screen text. With several vision models installed, the better reader is picked.
 2. Keep Ollama running on `http://127.0.0.1:11434`. Auto Solve queries `/api/tags`, prioritizes vision models automatically, and keeps the model warm in RAM (`keep_alive: 30m`).
 3. To pin a specific model, set `"ollama_model": "<model-name>"` in `quiz_config.json`.
 
@@ -221,6 +225,7 @@ py -m pytest test_autoquiz.py
 <details>
 <summary><strong>Limitations & Troubleshooting</strong></summary>
 
+- **The AI reads the question wrong:** Use **Custom region** around just the question and choices (Gemini and Groq give each image a fixed token budget, so a tight region means sharper text), zoom the page in, and compare *What the AI read* in the log with your screen.
 - **Primary monitor only:** Full-screen capture targets `monitors[1]`. Move your quiz window to your primary display.
 - **Hotkey ignored in elevated apps:** Run your terminal / `py autoquiz.py` as Administrator if the target app runs elevated.
 - **Text-only models skipped:** They require a working vision model or **Tesseract-OCR** installed in a supported path.
