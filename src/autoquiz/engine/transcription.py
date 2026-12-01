@@ -5,7 +5,7 @@ from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from typing import NamedTuple
 
-from autoquiz.core.exceptions import RateLimited
+from autoquiz.core.exceptions import Cancelled, RateLimited
 from autoquiz.engine.mathtext import loose_key, math_key
 from autoquiz.engine.normalization import is_refusal, parse_options
 from autoquiz.engine.prompts import TRANSCRIBE_PROMPT
@@ -70,6 +70,8 @@ def _tx_one(llm, keys, cand, image_url, cooldown):
     prov, model, _ = cand
     try:
         _n, text, _dt = llm(prov, keys[prov], model, [{"role": "user", "content": content}], raw=True)
+    except Cancelled:
+        raise
     except RateLimited as e:
         cooldown[e.name] = time.time() + e.wait
         return None
@@ -106,7 +108,11 @@ def transcribe(keys, vision, image_url, cooldown, check=False, hedge=2.5, limit=
         while running and time.time() < end:
             done, _ = wait(running, timeout=0.1, return_when=FIRST_COMPLETED)
             for f in done:
-                rank, text = running.pop(f), f.result()
+                rank = running.pop(f)
+                try:
+                    text = f.result()
+                except Cancelled:
+                    return None
                 if not text:
                     start()  # this model failed: bring in the next one
                     continue

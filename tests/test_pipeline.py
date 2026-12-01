@@ -159,3 +159,19 @@ def test_auto_loop_skips_unchanged_screen(llm):
     worker.join(5)
     assert not worker.is_alive()
     assert captures[0] >= 2 and submits[0] == 1
+
+
+def test_verify_overrides_stale_early_top(monkeypatch):
+    app = make_app()
+    reading = aq.Reading("Q?\n1) Osaka\n2) Kyoto\n3) Tokyo", True)
+    # 1) leads by 0.1 (< 1.2), so #verify runs and votes 2) Kyoto -> 2) must win, NOT early_top "1"!
+    monkeypatch.setattr(
+        aq, "call_llm",
+        lambda p, k, m, msgs, raw=False, min_timeout=0, **_: (f"{p}/{m}", "2) Kyoto", 0.01),
+    )
+    winner, _note, top, _agree, *_rest, _tied, _conf = app._decide_winner(
+        [("gemini/gemini-3.5-flash-lite", "1) Osaka"), ("gemini/gemini-3.1-flash-lite", "2) Kyoto")],
+        {"gemini/gemini-3.5-flash-lite": "1) Osaka", "gemini/gemini-3.1-flash-lite": "2) Kyoto"},
+        reading, KEYS, set(), [], [], None, "1",
+    )
+    assert top == "2" and winner == "2) Kyoto"

@@ -173,7 +173,11 @@ class App:
                 registry.get(provider).health_check()
         while True:
             time.sleep(20)
-            self.solver.ollama_target(fresh=True)
+            t = self.solver.ollama_target(fresh=True)
+            new_name = t[1] if t else None
+            if new_name != self.ollama_name:
+                self.ollama_name = new_name
+                self.q.put(("keys", None))
 
     def _btn_label(self, running=False):
         hk = self.hotkey.upper()

@@ -50,6 +50,7 @@ def test_numbered_question_is_not_a_choice():
     assert aq.parse_options(tx) == {1: "Osaka", 2: "Kyoto", 3: "Tokyo", 4: "Nara"}
     tx = "Xét các mệnh đề:\n1) p\n2) q\nChọn:\n1) chỉ 1\n2) chỉ 2\n3) cả hai"
     assert aq.parse_options(tx)[3] == "cả hai"
+    assert aq.parse_options("Capital?\nA. Osaka\nB. Kyoto\nC. Tokyo") == {1: "Osaka", 2: "Kyoto", 3: "Tokyo"}
 
 
 def test_free_text_joins_the_matching_choice():
@@ -440,3 +441,15 @@ def test_the_fuller_of_two_agreeing_copies_is_used(fake):
     fake["transcript"][G31], fake["transcript"][G35] = shorter, LONG   # the preferred model dropped two words
     readers = [("gemini", "gemini-3.1-flash-lite", "vision"), ("gemini", "gemini-3.5-flash-lite", "vision")]
     assert aq.transcribe(KEYS, readers, "data:,", {}, check=True, llm=aq.call_llm) == aq.Reading(LONG, True)
+
+
+def test_transcribe_aborts_on_cancel():
+    called = []
+
+    def cancelled_llm(p, k, m, msgs, raw=False, **_):
+        called.append(m)
+        raise aq.Cancelled("stopped")
+
+    readers = [("gemini", "gemini-3.1-flash-lite", "vision"), ("gemini", "gemini-3.5-flash-lite", "vision")]
+    assert aq.transcribe(KEYS, readers, "data:,", {}, check=False, llm=cancelled_llm) is None
+    assert len(called) == 1

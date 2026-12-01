@@ -54,6 +54,7 @@ OPTION_RE = re.compile(r"^(?:Option\s*[1-6]|[1-6]\))")
 ANS_SPLIT = re.compile(r"^(?:Option\s*)?([1-6])(?:\)\s*(.*))?$", re.S)
 
 OPT_LINE = re.compile(r"^\s*([1-6])\s*(\)|[\.\:](?=\s))\s*(.+?)\s*$")
+OPT_ALPHA_LINE = re.compile(r"^\s*([A-F])\s*(\)|[\.\:](?=\s))\s*(.+?)\s*$")
 
 def is_refusal(text):
     return bool(REFUSAL.match((text or "").strip()))
@@ -163,24 +164,30 @@ def answer_key(ans):
 
 def parse_options(transcript):
     """Return the choices: the LAST consecutive 1, 2, 3... run, preferring the 'n)' style.
-    A numbered question ("3. ...") or numbered statements above the choices are not choices."""
-    runs, cur, sep = [], {}, ""
+    Falls back to consecutive A, B, C... runs if no numeric run is found."""
+    lines = join_math_lines(transcript).splitlines()
 
-    def close():
-        if len(cur) >= 2:
-            runs.append((sep, cur))
+    def scan(pattern, to_num):
+        runs, cur, sep = [], {}, ""
 
-    for line in join_math_lines(transcript).splitlines():
-        m = OPT_LINE.match(strip_markdown(line))
-        if not m:
-            continue
-        n, text = int(m.group(1)), m.group(3).strip()
-        if n == 1:
-            close()
-            cur, sep = {1: text}, m.group(2)
-        elif cur and n == len(cur) + 1 and m.group(2) == sep:
-            cur[n] = text
-    close()
+        def close():
+            if len(cur) >= 2:
+                runs.append((sep, cur))
+
+        for line in lines:
+            m = pattern.match(strip_markdown(line))
+            if not m:
+                continue
+            n, text = to_num(m.group(1)), m.group(3).strip()
+            if n == 1:
+                close()
+                cur, sep = {1: text}, m.group(2)
+            elif cur and n == len(cur) + 1 and m.group(2) == sep:
+                cur[n] = text
+        close()
+        return runs
+
+    runs = scan(OPT_LINE, int) or scan(OPT_ALPHA_LINE, lambda c: int(LETTER_TO_NUM[c]))
     if not runs:
         return {}
     paren = [r for r in runs if r[0] == ")"]

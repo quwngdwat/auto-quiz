@@ -363,7 +363,6 @@ class Solver:
         other_weight = sum(weight(n) for n, _ in answers if n not in chosen)
         if choice and sum(weight(n) for n, _ in choice) >= other_weight:
             keyed, score = tally(choice, opts, scale)
-        fixed = any(resolve_answer(a, opts)[2] for _n, a, _k in keyed)
 
         def close_vote():
             two = score.most_common(2)
@@ -378,6 +377,7 @@ class Solver:
         else:
             can_verify = bool(keys.get("groq")) and self.cooldown.get(STRONG, 0) <= time.time()
 
+        verified = False
         if opts and tx_text and can_verify and close_vote():
             self.q.put(("status", "Close vote, verifying each choice..."))
             vans = self._verify(keys, tx_text, image_url, judge)
@@ -389,10 +389,11 @@ class Solver:
                 score[kv] += WEIGHTS.get(vname, wt(base))
                 keyed.append((vname, vans, kv))
                 raw[vname] = vans
+                verified = True
 
         ranked = score.most_common(2)
         tied = len(ranked) == 2 and abs(ranked[0][1] - ranked[1][1]) < 1e-9
-        if early_top in score and not close_vote():
+        if early_top in score and not verified and not close_vote():
             top = early_top
         elif tied:
             top = max(
@@ -404,6 +405,7 @@ class Solver:
             )
         else:
             top = ranked[0][0]
+        fixed = any(resolve_answer(a, opts)[2] for _n, a, k in keyed if k == top)
         # shaky copy: show the wording of a model that saw the picture
         by_weight = sorted(
             keyed, key=lambda x: (doubtful and x[0].split("#")[0] not in readers, -weight(x[0]), -len(x[1]))
