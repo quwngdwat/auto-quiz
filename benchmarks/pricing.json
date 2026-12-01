@@ -1,0 +1,16 @@
+{
+  "version": "1.0.0",
+  "currency": "USD",
+  "note": "Prices are USD per 1M tokens. null means unconfigured/free-tier/unknown; unknown costs are reported as unknown, never 0.",
+  "models": {
+    "groq/openai/gpt-oss-120b": {"input_per_1m": null, "output_per_1m": null},
+    "groq/openai/gpt-oss-20b": {"input_per_1m": null, "output_per_1m": null},
+    "groq/qwen/qwen3.8-27b": {"input_per_1m": null, "output_per_1m": null},
+    "gemini/gemini-3.5-flash-lite": {"input_per_1m": null, "output_per_1m": null},
+    "gemini/gemini-3.1-flash-lite": {"input_per_1m": null, "output_per_1m": null},
+    "cohere/command-r-plus-08-2024": {"input_per_1m": null, "output_per_1m": null},
+    "cohere/command-r-08-2024": {"input_per_1m": null, "output_per_1m": null},
+    "openrouter/openrouter/free": {"input_per_1m": null, "output_per_1m": null},
+    "openrouter/google/gemma-3-27b-it:free": {"input_per_1m": null, "output_per_1m": null}
+  }
+}
