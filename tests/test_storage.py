@@ -132,11 +132,13 @@ def test_metrics(tmp_path):
     metrics.add("p/m", "ok")
     metrics.add("p/m", "seconds", 2.0)
     metrics.add("p/m", "retry")
+    metrics.add("p/m", "cache_hit")
     metrics.save()
     again = Metrics(path)
     assert again.data["p/m"]["seconds"] == 2.0
-    assert "0.5000" in again.report({"p/m": 0.5})
-    assert set(json.loads(open(path).read())["p/m"]) == {"ok", "seconds", "retry"}
+    rep = again.report({"p/m": 0.5})
+    assert "0.5000" in rep and "cache hit rate 50%" in rep
+    assert set(json.loads(open(path).read())["p/m"]) == {"ok", "seconds", "retry", "cache_hit"}
     again.clear()
     again.clear()
     assert Metrics(path).data == {}

@@ -50,3 +50,22 @@ def early_stop(answers, opts, pending, slow, scale=None, readers=None):
     if lead > second + remaining and (independent or slow):
         return top, f"'{top}' leads {lead:g} to {second:g}, {remaining:g} points still pending"
     return None
+
+
+def confidence_score(score, keyed, top, *, doubtful=False, tied=False) -> int:
+    """Estimate 0..100% confidence from vote weight share, agreement count, and historical accuracy."""
+    total = sum(score.values())
+    if total <= 0 or not keyed or top not in score:
+        return 0
+    share = score[top] / total
+    agreeing = [n for n, _a, k in keyed if k == top]
+    sample_factor = 1.0 - 0.56 / (len(keyed) + 1)
+    hist = [DYN_MULT.get(n.split("#")[0], 1.0) for n in agreeing]
+    avg_hist = sum(hist) / len(hist) if hist else 1.0
+    hist_factor = min(1.08, max(0.85, 0.78 + 0.22 * avg_hist))
+    conf = share * sample_factor * hist_factor
+    if doubtful:
+        conf *= 0.80
+    if tied:
+        conf = min(conf, 0.50)
+    return max(5, min(99, round(conf * 100)))

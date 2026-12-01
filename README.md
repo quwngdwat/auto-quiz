@@ -33,7 +33,7 @@ Press a hotkey to capture your screen or a custom region, query multiple free cl
 - **Careful Reading** — Screens are sent as lossless PNG (JPEG only when very large). In *Accurate* and *Max* modes two models copy the question independently; if numbers, symbols, negations, words or choices differ, a third one is asked. When no two agree, text-only models count half, the tie-breaker looks at the picture again and the status line warns you. The copied question is shown in the log.
 - **Multi-Provider Parallel Voting** — Queries **Google Gemini**, **Groq**, **OpenRouter**, **Cohere**, and **Ollama (Local AI)** concurrently and aggregates answers via weighted voting.
 - **Math, Code & LaTeX Preserved** — Handles multiple-choice, tables, short-answer, SQL/code, and math/science problems. Keeps Unicode symbols (`σ, Π, ⋈, ∫, Σ, √, ≤, ≠...`) and LaTeX (`\frac`, `\sqrt`, etc.) intact. Equivalent notations (`\frac{1}{2}` vs `1/2`, `x^{2}` vs `x²`, `\leq` vs `≤`) merge when voting, while distinct symbols (`Σ` vs `σ`, `O(n)` vs `o(n)`) stay separate.
-- **Option Alignment & Tie-Breaking** — Transcribes numbered options (`1)`–`4)`), fuzzy-matches model replies against option text to fix off-by-one choices, and runs a `groq/openai/gpt-oss-120b#verify` tie-breaker (a vision model if the copied question is doubtful) when top two options are within `1.2` points.
+- **Option Alignment, Confidence & Tie-Breaking** — Transcribes numbered options (`1)`–`4)`), fuzzy-matches model replies against option text to fix off-by-one choices, displays a **Confidence Score** (`0–99%`) computed from vote weight share, model agreement, historical accuracy, and reading certainty, and runs a `groq/openai/gpt-oss-120b#verify` tie-breaker when top two options are within `1.2` points.
 - **Dynamic Accuracy Weighting** — Grade answers with **Correct** or **Wrong** to log feedback to `quiz_history.jsonl`. Once a model has `>= 8` graded questions, its voting weight auto-scales between `0.5x` and `1.6x`.
 - **Smart Cache & Cooldowns** — 10-minute screen cache for instant repeat hits, plus automatic cooldown tracking on HTTP `429`, `404`, and `5xx` errors.
 - **Quality-of-Life Extras** — Click any displayed answer to copy it to your clipboard, enable **Auto loop** (`0.5s`–`30s` delay), and enjoy non-blocking synthesized Windows audio cues.
@@ -193,7 +193,7 @@ Add keys via **Settings -> API KEYS -> Save keys** (stored in Windows Credential
 <details>
 <summary><strong>Dynamic Weights & Model Stats</strong></summary>
 
-Click **Model stats** in the UI to inspect live performance from `quiz_history.jsonl` (total solved/graded, average & max solve time, agreement rate, latency, odd responses).
+Click **Model stats** in the UI to inspect live performance from `quiz_history.jsonl` and `quiz_metrics.json` (total solved/graded, provider accuracy, average & max latency, agreement rate, cache hit rate, odd responses).
 
 Once a model reaches **8+** graded questions, its base voting weight scales automatically:
 

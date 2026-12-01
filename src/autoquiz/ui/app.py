@@ -292,7 +292,7 @@ class App:
         # --- answer box ---
         ans = self._panel(r, pady=(0, 6))
         inner = tk.Frame(ans, bg=CARD)
-        inner.pack(fill="x", padx=10, pady=10)
+        inner.pack(fill="x", padx=10, pady=(10, 4))
         self.ans_num = tk.Label(
             inner, text="·", font=F(28, bold=True), fg=TEXT, bg=BRICK, width=2,
         )
@@ -304,6 +304,10 @@ class App:
         )
         self.ans_lbl.pack(side="left", fill="both", expand=True)
         self.ans_lbl.bind("<Button-1>", self.copy_answer)
+        self.conf_lbl = tk.Label(
+            ans, text="Confidence: —", font=F(8, bold=True), fg=MUTED, bg=CARD, anchor="w",
+        )
+        self.conf_lbl.pack(fill="x", padx=12, pady=(0, 8))
 
         fb = tk.Frame(r, bg=BG)
         fb.pack(pady=(0, 8))
@@ -450,6 +454,13 @@ class App:
         except Exception:
             pass
 
+    def set_confidence(self, conf):
+        if conf is None:
+            self.conf_lbl.config(text="Confidence: —", fg=MUTED)
+            return
+        color = GREEN if conf >= 80 else (ORANGE if conf >= 60 else "#ff6b6b")
+        self.conf_lbl.config(text=f"Confidence: {conf}%", fg=color)
+
     def set_answer(self, val):
         m = re.match(r"^\s*(?:Option\s*([1-6])|([1-6])\)\s*(.*))$", val or "", re.S)
         if m:
@@ -461,6 +472,8 @@ class App:
         else:
             self.ans_num.config(text="·", bg=BORDER)
             self.ans_lbl.config(text=val, fg=ORANGE if val not in ("…", "—") else MUTED)
+            if val in ("…", "—"):
+                self.set_confidence(None)
 
     def get_key(self, p):
         if p == "ollama":
@@ -508,6 +521,8 @@ class App:
                     self.status.config(text=val)
                 elif kind == "answer":
                     self.set_answer(val)
+                elif kind == "confidence":
+                    self.set_confidence(val)
                 elif kind == "keys":
                     self._refresh_key_label()
                 elif kind == "done":

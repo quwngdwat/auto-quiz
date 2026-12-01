@@ -4,6 +4,7 @@ import queue
 import re
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
@@ -26,7 +27,7 @@ from autoquiz.engine.normalization import OPTION_RE, parse_options, resolve_answ
 from autoquiz.engine.prompts import TEXT_PROMPT_HEAD, TRANSCRIBE_PROMPT, VISION_PROMPT
 from autoquiz.engine.stats import load_dynamic_weights
 from autoquiz.engine.transcription import is_doubtful, transcribe
-from autoquiz.engine.voting import early_stop, tally, wt
+from autoquiz.engine.voting import confidence_score, early_stop, tally, wt
 from autoquiz.providers.ollama_models import ollama_kind, ollama_models, ollama_rank
 from autoquiz.providers.registry import call_llm
 from autoquiz.storage.cache import TTLCache
@@ -414,7 +415,8 @@ class Solver:
         if opts and top.isdigit() and int(top) in opts and not doubtful:
             winner = f"{top}) {opts[int(top)]}"
 
-        note = f" ({agree}/{len(keyed)} models agree)"
+        conf = confidence_score(score, keyed, top, doubtful=doubtful, tied=tied)
+        note = f" Confidence: {conf}% ({agree}/{len(keyed)} models agree)"
         if opts and top.isdigit():
             note += f" · choice #{top} from the top" + (", number corrected" if fixed else "")
         elif not tx_text and OPTION_RE.match(winner):
@@ -426,7 +428,7 @@ class Solver:
         elif reading and reading.sure:
             note += " · question read twice"
         self.log("Votes: " + ", ".join(f"{k}={v:g}" for k, v in score.most_common()))
-        return winner, note, top, agree, keys_by_model, doubtful, tied
+        return winner, note, top, agree, keys_by_model, doubtful, tied, conf
 
     def solve_once(self, skip_if_unchanged=False):
         o = self.opts
@@ -447,6 +449,7 @@ class Solver:
         hit = None if strict else self.cache.get(cache_key)
         if hit:
             self.q.put(("answer", hit["rec"]["final"]))
+            self.q.put(("confidence", hit["rec"].get("confidence")))
             self.q.put(("status", "Done." + hit["note"] + " · from cache (same screen)"))
             self.last = {**hit["rec"], "latency": {}, "mode": o["mode"],
                          "t": time.strftime("%Y-%m-%d %H:%M:%S"), "secs": 0}
@@ -459,6 +462,7 @@ class Solver:
         usable = self._pick_models(MODELS[o["model"]], keys)
         if not usable:
             self.q.put(("answer", "—"))
+            self.q.put(("confidence", None))
             self.q.put(("status", "No model is available right now."))
             self.log("All models are missing keys, offline, rate limited, or text-only with no vision model/OCR.")
             if o["sound"]:
@@ -470,6 +474,7 @@ class Solver:
         min_timeout = STRICT_DEADLINE if strict else 0
         t_run = time.time()
         self.q.put(("answer", "…"))
+        self.q.put(("confidence", None))
         self.q.put(("status", "Asking AI..."))
 
         # one worker per model + one for transcription, so nothing waits in a queue
@@ -484,10 +489,11 @@ class Solver:
 
         if not self.running.is_set():
             self.q.put(("answer", "—"))
+            self.q.put(("confidence", None))
             self.q.put(("status", "Stopped."))
             return
 
-        keys_by_model, top, note, agree, doubtful, tied = {}, None, "", 0, False, False
+        keys_by_model, top, note, agree, doubtful, tied, conf = {}, None, "", 0, False, False, None
         if not race and answers:
             # reading twice can take longer than answering: wait for it, still reacting to Stop
             wait_until = max(time.time() + 3, t_run + deadline)
@@ -497,17 +503,24 @@ class Solver:
                 reading = tx_future.result(timeout=0) if tx_future is not None else None
             except Exception:
                 reading = None
-            winner, note, top, agree, keys_by_model, doubtful, tied = self._decide_winner(
+            winner, note, top, agree, keys_by_model, doubtful, tied, conf = self._decide_winner(
                 answers, raw, reading, keys, readers, texts, cloud_vision, image_url, early_top,
             )
+        elif race and winner and answers:
+            fast_name, fast_ans = answers[-1]
+            k = vote_key(fast_ans, {})
+            conf = confidence_score(Counter({k: wt(fast_name)}), [(fast_name, fast_ans, k)], k)
+            note = f" Confidence: {conf}% (fastest mode)"
 
         if not self.running.is_set():  # Stop pressed during verification
             self.q.put(("answer", "—"))
+            self.q.put(("confidence", None))
             self.q.put(("status", "Stopped."))
             return
 
         if not winner:
             self.q.put(("answer", "—"))
+            self.q.put(("confidence", None))
             self.q.put(("status", "No answer (see the log below)."))
             if o["sound"]:
                 self.sound("fail")
@@ -521,6 +534,8 @@ class Solver:
             "answers": raw,
             "latency": lat,
         }
+        if conf is not None:
+            rec["confidence"] = conf
         if top is not None:
             rec["final_key"], rec["keys"] = top, keys_by_model
         self.history.append(rec)
@@ -529,6 +544,7 @@ class Solver:
         if not race and agree >= 2 and not doubtful and not tied:
             self.cache.put(cache_key, {"note": note, "rec": rec})
         self.q.put(("answer", winner))
+        self.q.put(("confidence", conf))
         self.q.put(("status", "Done." + note))
         if o["sound"]:
             self.sound("ok")

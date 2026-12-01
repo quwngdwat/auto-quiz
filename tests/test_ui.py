@@ -91,6 +91,7 @@ def _make_fake_app(app_mod, cfg=None, vault=None):
     app.key_lbl = FakeLabel()
     app.ans_num = FakeLabel()
     app.ans_lbl = FakeLabel()
+    app.conf_lbl = FakeLabel()
     app.ollama_name = None
     app.history = HistoryStore(enabled=True)
     app.solver = types.SimpleNamespace(cooldown={}, last=None, mark=lambda ok: False)
@@ -157,6 +158,11 @@ def test_set_answer_and_copy_answer():
     assert app.ans_num.cget("text") == "3" and app.ans_lbl.cget("text") == "Tokyo"
     app.copy_answer()
     assert app.root.clipboard == "Tokyo"
+
+    app.set_confidence(87)
+    assert app.conf_lbl.cget("text") == "Confidence: 87%"
+    app.set_answer("—")
+    assert app.conf_lbl.cget("text") == "Confidence: —"
 
 
 def test_ui_mark_reports_when_history_disabled():

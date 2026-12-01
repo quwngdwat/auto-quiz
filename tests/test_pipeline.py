@@ -113,19 +113,19 @@ def test_tie_vote_warns_and_is_not_cached(llm):
     reading = aq.Reading("Q?\n1) a\n2) b", True)
     # Give equal weights so it's an exact tie
     app.opts["keys"] = {**KEYS, "groq": ""}
-    winner, note, top, agree, _kbm, _doubtful, tied = app._decide_winner(
+    winner, note, top, agree, _kbm, _doubtful, tied, conf = app._decide_winner(
         [("groq/openai/gpt-oss-20b", "1) a"), ("openrouter/openrouter/free", "2) b")],
         {"groq/openai/gpt-oss-20b": "1) a", "openrouter/openrouter/free": "2) b"},
         reading, {**KEYS, "groq": ""}, set(), [], [], None, None,
     )
-    assert tied is True and "⚠ tie vote" in note and winner in ("1) a", "2) b")
+    assert tied is True and "⚠ tie vote" in note and winner in ("1) a", "2) b") and conf <= 50
     # Also verify non-tie path from _decide_winner works independently (without close-vote verify)
-    winner2, note2, top2, agree2, *_rest, tied2 = app._decide_winner(
+    winner2, note2, top2, agree2, *_rest, tied2, conf2 = app._decide_winner(
         [("gemini/gemini-3.5-flash-lite", "1) a"), ("gemini/gemini-3.1-flash-lite", "1) a"), ("groq/qwen/qwen3.8-27b", "2) b")],
         {"gemini/gemini-3.5-flash-lite": "1) a", "gemini/gemini-3.1-flash-lite": "1) a", "groq/qwen/qwen3.8-27b": "2) b"},
         reading, KEYS, set(), [], [], None, None,
     )
-    assert tied2 is False and top2 == "1" and winner2 == "1) a" and agree2 == 2
+    assert tied2 is False and top2 == "1" and winner2 == "1) a" and agree2 == 2 and f"Confidence: {conf2}%" in note2
 
 
 def test_mark_when_history_disabled(llm):
