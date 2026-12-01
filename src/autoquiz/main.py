@@ -39,8 +39,14 @@ def main() -> None:
     from autoquiz.ui.app import App
 
     root = tk.Tk()
-    App(root)
-    root.mainloop()
+    app = App(root)
+    try:
+        root.mainloop()
+    finally:
+        app.solver.running.clear()
+        app.solver.metrics.save()
+    # Non-daemon ThreadPoolExecutor worker threads (e.g. a blocked Ollama request) must not linger after exit.
+    os._exit(0)
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ from typing import Any
 from PIL import Image, ImageDraw
 
 from autoquiz.core.config import MODES, PROVIDERS
+from autoquiz.core.exceptions import RateLimited
 from autoquiz.engine.pipeline import Solver
 from autoquiz.storage.cache import TTLCache
 from autoquiz.storage.history_store import HistoryStore
@@ -62,6 +63,7 @@ class FullPipelineStrategy(BenchmarkStrategy):
     def evaluate_question(self, question: Question, executor: ProviderExecutor) -> QuestionEvaluation:
         records: list[ModelResponseRecord] = []
         stage_failures: dict[str, str] = {}
+        rate_limited: list[RateLimited] = []
         img = render_question_image(question, self.dataset_root)
 
         def llm_adapter(provider, _key, model, messages, raw=False, min_timeout=0, cancelled=None, observer=None):
@@ -79,6 +81,9 @@ class FullPipelineStrategy(BenchmarkStrategy):
                         cost_usd=compute_request_cost(name, res.input_tokens, res.output_tokens, self.pricing),
                     ))
                 return res.name, res.text, res.seconds
+            except RateLimited as e:
+                rate_limited.append(e)
+                raise
             except Exception as e:
                 msg = str(e)
                 is_to = "timed out" in msg.lower() or "timeout" in msg.lower()
@@ -129,6 +134,8 @@ class FullPipelineStrategy(BenchmarkStrategy):
         err_cnt = sum(1 for r in records if r.error)
 
         if not rec or not rec.get("final"):
+            if rate_limited and not any(r.raw_answer for r in records):
+                raise rate_limited[0]
             return QuestionEvaluation(
                 strategy=self.name, question_id=question.id, category=question.category,
                 difficulty=question.difficulty, split=question.split,

@@ -5,7 +5,7 @@
 **A transparent desktop study helper.**
 Press a hotkey to capture your screen or a custom region, query multiple free cloud AI providers and local Ollama models in parallel, and display the consensus answer — preserving math symbols, formulas, code, and LaTeX formatting.
 
-[![Python](https://img.shields.io/badge/Python-3.x-3776AB?style=for-the-badge&logo=python&logoColor=white)](#installation-windows)
+[![Python](https://img.shields.io/badge/Python-3.10+-3776AB?style=for-the-badge&logo=python&logoColor=white)](#installation-windows)
 [![Platform](https://img.shields.io/badge/Platform-Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white)](#installation-windows)
 [![Ollama](https://img.shields.io/badge/Local_AI-Ollama-000000?style=for-the-badge&logo=ollama&logoColor=white)](#local-ai-with-ollama-optional)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22C55E?style=for-the-badge)](LICENSE)
@@ -98,7 +98,7 @@ Reading twice costs one extra API call per question (more when the copies differ
 
 ### 1. Clone & Install Dependencies
 
-Requires **Python 3.x** (with `tkinter` included in standard Windows installers).
+Requires **Python 3.10+** (with `tkinter` included in standard Windows installers).
 
 ```bash
 git clone https://github.com/quwngdwat/auto-quiz.git
@@ -185,7 +185,7 @@ Add keys via **Settings -> API KEYS -> Save keys** (stored in Windows Credential
 
 ## Usage
 
-1. **Select capture area** — Keep **Full screen** (auto-crops bright quiz area) or switch to **Custom region** -> **Select** and drag over the quiz window.
+1. **Select capture area** — Keep **Full screen** (trims plain margins) or switch to **Custom region** -> **Select** and drag over the quiz window.
 2. **Pick mode & model** — Keep **Auto (race all)** + **Accurate (vote)** for best balance.
 3. **Solve** — Click **Solve now** or press your hotkey (default `F9`). Enable **Auto loop** (`0.5s`–`30s`) for continuous capture.
 4. **Copy & grade** — Click the answer text to copy to clipboard; click **Correct** or **Wrong** to train dynamic weights.

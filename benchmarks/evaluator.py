@@ -6,6 +6,7 @@ from typing import Any
 
 from autoquiz import __version__ as APP_VERSION
 from autoquiz.core.config import ALL_TARGETS, PROVIDERS
+from autoquiz.core.exceptions import RateLimited
 from benchmarks.cost_tracker import aggregate_costs
 from benchmarks.image_benchmark import run_image_benchmark
 from benchmarks.latency_tracker import summarize_latencies
@@ -64,19 +65,60 @@ def _ordered(questions: list[Question], seed: int) -> list[Question]:
     return items
 
 
-def _load_checkpoint(path: Path) -> dict[tuple[str, str], QuestionEvaluation]:
+def _checkpoint_meta(dataset: LoadedDataset, seed: int, mock: bool) -> dict[str, Any]:
+    return {
+        "execution_mode": "mock" if mock else "live",
+        "seed": seed,
+        "dataset_version": dataset.version,
+        "dataset_checksum": dataset.checksum,
+    }
+
+
+def _load_checkpoint(path: Path, expected_meta: dict[str, Any] | None = None) -> dict[tuple[str, str], QuestionEvaluation]:
     done: dict[tuple[str, str], QuestionEvaluation] = {}
     if not path.is_file():
         return done
-    with open(path, encoding="utf-8") as f:
+    file_meta: dict[str, Any] | None = None
+    has_rows = False
+    with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             if not line.strip():
                 continue
-            d = json.loads(line)
-            recs = tuple(ModelResponseRecord(**r) for r in d.get("model_responses", []))
-            ev = QuestionEvaluation(**{**d, "model_responses": recs})
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue  # skip truncated/damaged trailing line on crash
+            if not isinstance(d, dict):
+                continue
+            if "_meta" in d:
+                file_meta = d["_meta"]
+                continue
+            has_rows = True
+            try:
+                recs = tuple(ModelResponseRecord(**r) for r in d.get("model_responses", []))
+                ev = QuestionEvaluation(**{**d, "model_responses": recs})
+            except (TypeError, KeyError):
+                continue
             done[(ev.strategy, ev.question_id)] = ev
+    if expected_meta is not None and (has_rows or file_meta is not None):
+        if file_meta is None:
+            raise ValueError("Checkpoint has no metadata header; refusing --resume to avoid mixing runs.")
+        for key in ("execution_mode", "seed", "dataset_checksum"):
+            if file_meta.get(key) != expected_meta.get(key):
+                raise ValueError(
+                    f"Checkpoint mismatch on {key}: checkpoint has {file_meta.get(key)!r}, "
+                    f"current run has {expected_meta.get(key)!r}. Refusing --resume."
+                )
     return done
+
+
+def _ensure_checkpoint_header(path: Path, meta: dict[str, Any]) -> None:
+    if path.is_file() and path.stat().st_size > 0:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(json.dumps({"_meta": meta}, ensure_ascii=False) + "\n")
+        f.flush()
 
 
 def _append_checkpoint(path: Path, ev: QuestionEvaluation) -> None:
@@ -139,14 +181,24 @@ def run_benchmark(
     val_qs = _ordered(dataset.by_split("validation"), seed)
     test_qs = _ordered(dataset.by_split("test"), seed)
 
-    prior = _load_checkpoint(checkpoint_path) if checkpoint_path else {}
+    expected_meta = _checkpoint_meta(dataset, seed, mock)
+    prior = _load_checkpoint(checkpoint_path, expected_meta) if checkpoint_path else {}
+    if checkpoint_path:
+        _ensure_checkpoint_header(checkpoint_path, expected_meta)
     all_evals: dict[str, list[QuestionEvaluation]] = {}
     val_evals_map: dict[str, list[QuestionEvaluation]] = {}
     prep_info: dict[str, Any] = {}
     interrupted = False
+    rate_limit_note = ""
 
     for strat in strategies:
-        prep_info[strat.name] = strat.prepare(train_qs, val_qs, executor)
+        try:
+            prep_info[strat.name] = strat.prepare(train_qs, val_qs, executor)
+        except (KeyboardInterrupt, RateLimited) as exc:
+            interrupted = True
+            if isinstance(exc, RateLimited):
+                rate_limit_note = str(exc)
+            break
 
         # Validation pass (used solely for calibration fitting; never test)
         v_list: list[QuestionEvaluation] = []
@@ -157,8 +209,10 @@ def run_benchmark(
                 continue
             try:
                 ev = strat.evaluate_question(q, executor)
-            except KeyboardInterrupt:
+            except (KeyboardInterrupt, RateLimited) as exc:
                 interrupted = True
+                if isinstance(exc, RateLimited):
+                    rate_limit_note = str(exc)
                 break
             v_list.append(ev)
             if checkpoint_path:
@@ -176,8 +230,10 @@ def run_benchmark(
                 continue
             try:
                 ev = strat.evaluate_question(q, executor)
-            except KeyboardInterrupt:
+            except (KeyboardInterrupt, RateLimited) as exc:
                 interrupted = True
+                if isinstance(exc, RateLimited):
+                    rate_limit_note = str(exc)
                 break
             t_list.append(ev)
             if checkpoint_path:
@@ -225,6 +281,7 @@ def run_benchmark(
         "seed": seed,
         "execution_mode": "mock" if mock else "live",
         "interrupted": interrupted,
+        "rate_limited": rate_limit_note,
         "strategies_requested": [s.name for s in strategies],
         "strategies_completed": list(summaries),
         "models_configured": [f"{p}/{m}" for p, m, _k in ALL_TARGETS if p in ("groq", "gemini")],

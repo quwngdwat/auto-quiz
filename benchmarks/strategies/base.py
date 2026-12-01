@@ -133,41 +133,46 @@ def invoke_model(
     pricing: dict[str, Any],
     weight: float = 1.0,
     min_timeout: float = 0.0,
+    rate_limit_wait_cap: float = 5.0,
 ) -> ModelResponseRecord:
-    """Invoke one model with monotonic timing and explicit failure/cost tracking."""
+    """Invoke one model with monotonic timing and explicit failure/cost tracking.
+    Short rate limits (<= rate_limit_wait_cap) wait and retry once; longer ones propagate RateLimited."""
     name = f"{provider}/{model}"
-    t0 = time.monotonic()
-    try:
-        res = executor(provider, model, [{"role": "user", "content": build_prompt_for_question(question)}], False, min_timeout)
-        elapsed = time.monotonic() - t0
-        lat = res.seconds if res.seconds > 0 else elapsed
-        parsed = parse_answer(res.text) or res.text.strip()
-        if not valid_answer(parsed):
+    prompt = build_prompt_for_question(question)
+    for attempt in range(2):
+        t0 = time.monotonic()
+        try:
+            res = executor(provider, model, [{"role": "user", "content": prompt}], False, min_timeout)
+            elapsed = time.monotonic() - t0
+            lat = res.seconds if res.seconds > 0 else elapsed
+            parsed = parse_answer(res.text) or res.text.strip()
+            if not valid_answer(parsed):
+                return ModelResponseRecord(
+                    model=name, provider=provider, raw_answer=res.text, normalized_key=None,
+                    latency_s=lat, input_tokens=res.input_tokens, output_tokens=res.output_tokens,
+                    cost_usd=compute_request_cost(name, res.input_tokens, res.output_tokens, pricing),
+                    error="invalid/refusal output", weight=weight,
+                )
+            norm_k = vote_key(parsed, question.ordered_options()) if question.is_multiple_choice else answer_key(parsed)
             return ModelResponseRecord(
-                model=name, provider=provider, raw_answer=res.text, normalized_key=None,
+                model=name, provider=provider, raw_answer=parsed, normalized_key=norm_k,
                 latency_s=lat, input_tokens=res.input_tokens, output_tokens=res.output_tokens,
                 cost_usd=compute_request_cost(name, res.input_tokens, res.output_tokens, pricing),
-                error="invalid/refusal output", weight=weight,
+                weight=weight,
             )
-        norm_k = vote_key(parsed, question.ordered_options()) if question.is_multiple_choice else answer_key(parsed)
-        return ModelResponseRecord(
-            model=name, provider=provider, raw_answer=parsed, normalized_key=norm_k,
-            latency_s=lat, input_tokens=res.input_tokens, output_tokens=res.output_tokens,
-            cost_usd=compute_request_cost(name, res.input_tokens, res.output_tokens, pricing),
-            weight=weight,
-        )
-    except RateLimited as e:
-        return ModelResponseRecord(
-            model=name, provider=provider, raw_answer=None, normalized_key=None,
-            latency_s=time.monotonic() - t0, timed_out=False, error=str(e), weight=weight,
-        )
-    except Exception as e:
-        msg = str(e)
-        is_to = "timed out" in msg.lower() or "timeout" in msg.lower()
-        return ModelResponseRecord(
-            model=name, provider=provider, raw_answer=None, normalized_key=None,
-            latency_s=time.monotonic() - t0, timed_out=is_to, error=msg[:200], weight=weight,
-        )
+        except RateLimited as e:
+            if attempt == 0 and 0 < e.wait <= rate_limit_wait_cap:
+                time.sleep(e.wait)
+                continue
+            raise
+        except Exception as e:
+            msg = str(e)
+            is_to = "timed out" in msg.lower() or "timeout" in msg.lower()
+            return ModelResponseRecord(
+                model=name, provider=provider, raw_answer=None, normalized_key=None,
+                latency_s=time.monotonic() - t0, timed_out=is_to, error=msg[:200], weight=weight,
+            )
+    raise RuntimeError(f"{name}: exhausted retry attempts")
 
 
 def aggregate_tokens_and_cost(records: list[ModelResponseRecord]) -> tuple[int | None, int | None, float | None, int]:

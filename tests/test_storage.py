@@ -83,6 +83,29 @@ def test_data_dir_and_one_time_migration(monkeypatch, tmp_path):
     assert '"f8"' in (app_data / "AutoSolve" / CONFIG_FILE).read_text(encoding="utf-8")
 
 
+def test_failed_vault_update_or_delete_never_falls_back_to_stale_vault_key():
+    vault = Vault(broken=False)
+    vault.set_password("auto-solve", "api_key", "old-leaked-key")
+    cfg: dict[str, str] = {}
+    store = SecretStore(cfg, vault)
+    assert store.get_saved("api_key") == "old-leaked-key"
+
+    # Vault breaks during update -> new key in cfg takes precedence over stale vault entry
+    vault.broken = True
+    assert store.set("api_key", "new-replacement-key") is False
+    assert store.get_saved("api_key") == "new-replacement-key"
+    assert store.get("api_key") == "new-replacement-key"
+
+    # Vault breaks during delete -> "" tombstone blocks stale vault key from coming back
+    def broken_delete(service, name):
+        raise OSError("locked")
+
+    vault.delete_password = broken_delete  # type: ignore[method-assign]
+    assert store.set("api_key", "") is False
+    assert store.get_saved("api_key") == ""
+    assert store.get("api_key") == ""
+
+
 def row(days_ago):
     return {"t": time.strftime(TIME_FORMAT, time.localtime(time.time() - days_ago * 86400)), "d": days_ago}
 

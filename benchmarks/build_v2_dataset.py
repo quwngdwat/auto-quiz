@@ -1,5 +1,6 @@
 """Build the versioned Benchmark V2 dataset (migrated v1 + curated verified text + rendered images)."""
 import json
+import random
 from pathlib import Path
 from typing import Any
 
@@ -8,8 +9,71 @@ from PIL import Image, ImageDraw
 from benchmarks.dataset import dataset_sha256, stratified_split, validate_dataset
 from benchmarks.schemas.question import LETTER_KEYS, Question
 
-LEGACY_PATH = Path("benchmarks/dataset.jsonl")
 OUT_DIR = Path("benchmarks/datasets/v2")
+
+# Preserved 60 legacy Benchmark v1 questions (independent of legacy benchmarks/dataset.jsonl file)
+_LEGACY_V1_ROWS: list[tuple[str, str, str, str, list[str], int]] = [
+    ("q001", "validation", "math", "What is 17 × 6?", ["102", "96", "112", "108"], 1),
+    ("q002", "test", "math", "What is the derivative of x^3?", ["x^4/4", "x^2", "3x", "3x^2"], 4),
+    ("q003", "validation", "math", "What is √144?", ["12", "14", "11", "16"], 1),
+    ("q004", "test", "math", "What is 2^10?", ["512", "1024", "2048", "1000"], 2),
+    ("q005", "validation", "math", "How many degrees are the interior angles of a triangle in total (Euclidean plane)?", ["180", "360", "270", "90"], 1),
+    ("q006", "test", "math", "Solve 3x + 5 = 20.", ["x = 5", "x = 3", "x = 15", "x = 25/3"], 1),
+    ("q007", "validation", "math", "What is the integral of 2x dx?", ["2x^2 + C", "2 + C", "x + C", "x^2 + C"], 4),
+    ("q008", "test", "math", "Which of these numbers is prime?", ["97", "91", "57", "51"], 1),
+    ("q009", "validation", "math", "What is 15% of 200?", ["300", "30", "15", "35"], 2),
+    ("q010", "test", "math", "What is the value of log10(1000)?", ["100", "10", "3", "2"], 3),
+    ("q011", "validation", "math", "What is 5! (5 factorial)?", ["120", "25", "720", "60"], 1),
+    ("q012", "test", "math", "A fair six-sided die is rolled once. What is the probability of an even number?", ["1/3", "2/3", "1/6", "1/2"], 4),
+    ("q013", "validation", "cs", "What is the decimal value of binary 1011?", ["7", "13", "9", "11"], 4),
+    ("q014", "test", "cs", "Worst-case time complexity of binary search on a sorted array of n items?", ["O(n)", "O(1)", "O(log n)", "O(n log n)"], 3),
+    ("q015", "validation", "cs", "Which data structure is First-In, First-Out?", ["Set", "Stack", "Tree", "Queue"], 4),
+    ("q016", "test", "cs", "Which HTTP status code means Not Found?", ["500", "404", "301", "200"], 2),
+    ("q017", "validation", "cs", "Which SQL clause filters rows before grouping?", ["WHERE", "LIMIT", "ORDER BY", "HAVING"], 1),
+    ("q018", "test", "cs", "In relational algebra, which operator performs selection?", ["σ", "∪", "⋈", "π"], 1),
+    ("q019", "validation", "cs", "In relational algebra, which operator performs projection?", ["π", "σ", "⋈", "−"], 1),
+    ("q020", "test", "cs", "Which of these is NOT an operating system?", ["macOS", "Python", "Linux", "Windows"], 2),
+    ("q021", "validation", "cs", "How many bits are in one byte?", ["4", "8", "16", "32"], 2),
+    ("q022", "test", "cs", "Which sorting algorithm has O(n log n) worst-case time?", ["Merge sort", "Insertion sort", "Bubble sort", "Quicksort"], 1),
+    ("q023", "validation", "cs", "What does 7 // 2 evaluate to in Python 3?", ["4", "1", "3.5", "3"], 4),
+    ("q024", "test", "cs", "Which keyword defines a function in Python?", ["def", "lambda_def", "function", "func"], 1),
+    ("q025", "validation", "science", "What is the chemical symbol for sodium?", ["Sd", "Na", "So", "S"], 2),
+    ("q026", "test", "science", "What is the SI unit of force?", ["pascal", "newton", "watt", "joule"], 2),
+    ("q027", "validation", "science", "Which gas do plants mainly absorb for photosynthesis?", ["Oxygen", "Nitrogen", "Carbon dioxide", "Hydrogen"], 3),
+    ("q028", "test", "science", "Which organelle is the main site of ATP production in animal cells?", ["Nucleus", "Ribosome", "Golgi apparatus", "Mitochondrion"], 4),
+    ("q029", "validation", "science", "What is the atomic number of carbon?", ["12", "6", "8", "14"], 2),
+    ("q030", "test", "science", "What is the chemical formula of water?", ["H2O", "H2O2", "OH2O", "HO"], 1),
+    ("q031", "validation", "science", "Which planet is closest to the Sun?", ["Mars", "Venus", "Earth", "Mercury"], 4),
+    ("q032", "test", "science", "What is the SI unit of electrical resistance?", ["ohm", "coulomb", "ampere", "volt"], 1),
+    ("q033", "validation", "science", "What is the pH of a neutral solution at 25 °C?", ["10", "0", "7", "14"], 3),
+    ("q034", "test", "science", "Which particle carries a negative charge?", ["Proton", "Neutron", "Electron", "Photon"], 3),
+    ("q035", "validation", "science", "A body moves 100 m in 20 s at constant speed. What is its speed?", ["2 m/s", "5 m/s", "4 m/s", "20 m/s"], 2),
+    ("q036", "test", "science", "Which blood cells carry most of the oxygen?", ["Plasma cells", "White blood cells", "Platelets", "Red blood cells"], 4),
+    ("q037", "validation", "geography", "What is the capital of Japan?", ["Nara", "Osaka", "Tokyo", "Kyoto"], 3),
+    ("q038", "test", "geography", "What is the capital of Australia?", ["Melbourne", "Perth", "Canberra", "Sydney"], 3),
+    ("q039", "validation", "geography", "Which is the largest ocean?", ["Arctic", "Indian", "Pacific", "Atlantic"], 3),
+    ("q040", "test", "geography", "On which continent is Egypt mostly located?", ["Asia", "Europe", "Africa", "South America"], 3),
+    ("q041", "validation", "history", "In which year did the Second World War end?", ["1939", "1945", "1950", "1918"], 2),
+    ("q042", "test", "history", "In which year did people first walk on the Moon?", ["1961", "1969", "1972", "1957"], 2),
+    ("q043", "validation", "vietnamese", "Thủ đô của Việt Nam là thành phố nào?", ["Huế", "Đà Nẵng", "Hà Nội", "Cần Thơ"], 3),
+    ("q044", "test", "vietnamese", "Số nào sau đây KHÔNG phải là số chẵn?", ["4", "10", "35", "28"], 3),
+    ("q045", "validation", "vietnamese", "Một hình vuông cạnh 6 cm có diện tích bằng bao nhiêu?", ["12 cm²", "24 cm²", "36 cm²", "30 cm²"], 3),
+    ("q046", "test", "vietnamese", "Nghiệm của phương trình x − 7 = 0 là gì?", ["x = −7", "x = 7", "x = 1/7", "x = 0"], 2),
+    ("q047", "validation", "vietnamese", "Trong các số sau, số nào NHỎ nhất?", ["2", "−3", "0", "1"], 2),
+    ("q048", "test", "vietnamese", "Một giờ có bao nhiêu giây?", ["3600", "60", "600", "360"], 1),
+    ("q049", "validation", "logic", "If all A are B and all B are C, which statement must be true?", ["All C are A", "Some C are not B", "All A are C", "No A is C"], 3),
+    ("q050", "test", "logic", "What is the next number: 2, 4, 8, 16, ...?", ["24", "20", "18", "32"], 4),
+    ("q051", "validation", "logic", "Which is the negation of 'p AND q'?", ["p OR q", "(NOT p) AND (NOT q)", "NOT p", "(NOT p) OR (NOT q)"], 4),
+    ("q052", "test", "logic", "What is the next number: 1, 1, 2, 3, 5, ...?", ["6", "8", "9", "7"], 2),
+    ("q053", "validation", "math", "What is the area of a circle with radius r?", ["4πr^2", "πr^2", "2πr", "πr"], 2),
+    ("q054", "validation", "math", "What is the sum of the integers from 1 to 100?", ["5000", "5100", "5050", "10100"], 3),
+    ("q055", "validation", "math", "What is the slope of the line y = −4x + 9?", ["9", "−9", "4", "−4"], 4),
+    ("q056", "test", "math", "What is 3/4 + 1/8?", ["4/12", "5/8", "1/2", "7/8"], 4),
+    ("q057", "validation", "cs", "Which protocol is commonly used to securely access a remote shell?", ["SSH", "SMTP", "Telnet", "FTP"], 1),
+    ("q058", "test", "cs", "What does CPU stand for?", ["Central Program Utility", "Central Processing Unit", "Computer Power Unit", "Core Processing Usage"], 2),
+    ("q059", "validation", "cs", "Which normal form removes transitive dependencies on a key?", ["3NF", "None", "2NF", "1NF"], 1),
+    ("q060", "test", "cs", "What is the hexadecimal form of decimal 255?", ["100", "EF", "F0", "FF"], 4),
+]
 
 # Map legacy v1 IDs to V2 categories accurately
 _LEGACY_CS_CATEGORY = {
@@ -81,34 +145,31 @@ def _open_q(
 
 def _migrate_v1() -> list[Question]:
     migrated: list[Question] = []
-    with open(LEGACY_PATH, encoding="utf-8") as f:
-        rows = [json.loads(line) for line in f if line.strip()]
-    for idx, r in enumerate(rows, 1):
-        subj = r["subject"]
-        qid = f"v1_{r['id']}"
+    for idx, (leg_id, leg_split, subj, qtext, opt_list, ans_num) in enumerate(_LEGACY_V1_ROWS, 1):
+        qid = f"v1_{leg_id}"
         if subj == "math":
             cat, diff, exp = "mathematics", "easy" if idx <= 6 else "medium", "Migrated from Benchmark v1."
         elif subj == "cs":
-            cat, diff, exp = _LEGACY_CS_CATEGORY[r["id"]]
+            cat, diff, exp = _LEGACY_CS_CATEGORY[leg_id]
         else:
             cat, diff, exp = "general_knowledge", "easy", f"Migrated from Benchmark v1 ({subj})."
-        opts = {LETTER_KEYS[i]: val for i, val in enumerate(r["options"])}
+        opts = {LETTER_KEYS[i]: val for i, val in enumerate(opt_list)}
         migrated.append(
             Question(
                 id=qid,
                 category=cat,
                 difficulty=diff,
                 question_type="multiple_choice",
-                question=r["question"],
+                question=qtext,
                 options=opts,
-                correct_answer=LETTER_KEYS[int(r["answer"]) - 1],
+                correct_answer=LETTER_KEYS[int(ans_num) - 1],
                 explanation=exp,
                 split="train",
                 metadata={
                     "language": "vi" if subj == "vietnamese" else "en",
                     "source": "migrated_v1",
-                    "legacy_id": r["id"],
-                    "legacy_split": r["split"],
+                    "legacy_id": leg_id,
+                    "legacy_split": leg_split,
                     "verified": True,
                 },
             )
@@ -314,15 +375,45 @@ def _render_quiz_image(path: Path, question_text: str, opts: list[str] | None, t
     return "\n".join(lines)
 
 
+def _balance_mc_options(questions: list[Question], seed: int) -> list[Question]:
+    """Permute options per MC question so correct_answer letters (A/B/C/D) are balanced within each split."""
+    mc_by_split: dict[str, list[int]] = {"train": [], "validation": [], "test": []}
+    for i, q in enumerate(questions):
+        if q.is_multiple_choice and q.options:
+            mc_by_split[q.split].append(i)
+
+    updated = list(questions)
+    for split, idxs in mc_by_split.items():
+        rng = random.Random(f"{seed}:balance:{split}")  # nosec B311 - deterministic dataset balancing
+        order = list(idxs)
+        rng.shuffle(order)
+        for pos, idx in enumerate(order):
+            q = updated[idx]
+            assert q.options is not None
+            n_opts = len(q.options)
+            target_pos = pos % n_opts
+            correct_text = q.options[q.correct_answer]
+            distractors = [v for k, v in q.options.items() if k != q.correct_answer]
+            random.Random(f"{seed}:{q.id}:opt").shuffle(distractors)  # nosec B311
+            new_list = distractors[:target_pos] + [correct_text] + distractors[target_pos:]
+            new_opts = {LETTER_KEYS[j]: val for j, val in enumerate(new_list)}
+            updated[idx] = Question(**{
+                **q.to_dict(),
+                "options": new_opts,
+                "correct_answer": LETTER_KEYS[target_pos],
+            })
+    return updated
+
+
 def build(out_dir: Path = OUT_DIR, seed: int = 42) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
-    text_questions = stratified_split(_migrate_v1() + _extra_text_questions(), seed=seed)
+    text_questions = _balance_mc_options(stratified_split(_migrate_v1() + _extra_text_questions(), seed=seed), seed)
     validate_dataset(text_questions, base_dir=out_dir)
 
     raw_images: list[Question] = []
+    specs_by_id = {s[0]: s for s in _image_question_specs()}
     for qid, subtopic, diff, qtext, opts, ans, exp, theme in _image_question_specs():
         rel_img = f"images/{qid}.png"
-        transcript = _render_quiz_image(out_dir / rel_img, qtext, opts, theme)
         opt_map = {LETTER_KEYS[i]: v for i, v in enumerate(opts)} if opts else None
         qtype = "image_multiple_choice" if opts else "image_open"
         raw_images.append(
@@ -342,12 +433,19 @@ def build(out_dir: Path = OUT_DIR, seed: int = 42) -> dict[str, Any]:
                     "source": "synthetic_rendered_pillow",
                     "subtopic": subtopic,
                     "theme": theme,
-                    "expected_transcript": transcript,
+                    "expected_transcript": "",
                     "verified": True,
                 },
             )
         )
-    image_questions = stratified_split(raw_images, seed=seed)
+    balanced_images = _balance_mc_options(stratified_split(raw_images, seed=seed), seed)
+    image_questions: list[Question] = []
+    for q in balanced_images:
+        theme = str(specs_by_id[q.id][7])
+        opt_vals = list(q.options.values()) if q.options else None
+        transcript = _render_quiz_image(out_dir / (q.image or ""), q.question, opt_vals, theme)
+        meta = {**q.metadata, "expected_transcript": transcript}
+        image_questions.append(Question(**{**q.to_dict(), "metadata": meta}))
     validate_dataset(image_questions, base_dir=out_dir)
 
     text_path = out_dir / "questions.jsonl"

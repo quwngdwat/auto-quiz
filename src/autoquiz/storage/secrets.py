@@ -28,13 +28,15 @@ class SecretStore:
 
     def get_saved(self, name: str) -> str:
         """Return only a key explicitly saved in the store/config, never from env vars."""
+        if name in self.cfg:
+            return str(self.cfg[name] or "").strip()
         value = ""
         if self.backend is not None:
             try:
                 value = self.backend.get_password(SERVICE, name) or ""
             except Exception:
                 value = ""
-        return (value or self.cfg.get(name) or "").strip()
+        return value.strip()
 
     def get(self, name: str, env: str = "") -> str:
         return (self.get_saved(name) or (os.environ.get(env, "") if env else "")).strip()
@@ -56,8 +58,8 @@ class SecretStore:
             elif self.backend.get_password(SERVICE, name) is not None:
                 self.backend.delete_password(SERVICE, name)
         except Exception:
-            if value:
-                self.cfg[name] = value
+            # Override stale vault entry (new value or "" deletion tombstone) so revoked keys cannot leak back.
+            self.cfg[name] = value
             return False
         self.cfg.pop(name, None)
         return True
@@ -66,4 +68,4 @@ class SecretStore:
         """Move plain-text keys out of the config file. A key is removed only after it was stored."""
         if self.backend is None:
             return 0
-        return sum(1 for n in names if self.cfg.get(n) and self.set(n, self.cfg[n]))
+        return sum(1 for n in names if n in self.cfg and self.set(n, str(self.cfg[n] or "")))

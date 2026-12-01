@@ -19,6 +19,7 @@ from autoquiz.core.config import (
     MODES,
     STRICT_DEADLINE,
     STRONG,
+    WEAK_PROVIDERS,
     WEIGHTS,
 )
 from autoquiz.core.exceptions import Cancelled, RateLimited
@@ -218,17 +219,20 @@ class Solver:
         return readable(usable)
 
     def _verify(self, keys, tx_text, image_url=None, judge=None):
-        """Tie-breaker: check every choice again, with the strongest text model, or - when the copied
-        question is doubtful - with a vision model (`judge`) that looks at the picture itself."""
+        """Tie-breaker: check every choice again using an independent model that has not voted yet."""
         ask = "\nCheck EVERY choice one by one (rule out wrong ones), then pick the single correct answer."
-        if judge:
-            prov, model = judge
-            content = [
+        if judge and len(judge) >= 2:
+            prov, model = judge[0], judge[1]
+            is_vision = len(judge) >= 3 and judge[2] == "vision" and image_url is not None
+        else:
+            prov, model = "groq", STRONG.split("/", 1)[1]
+            is_vision = False
+        if is_vision:
+            content: object = [
                 {"type": "text", "text": VISION_PROMPT + ask},
                 {"type": "image_url", "image_url": {"url": image_url}},
             ]
         else:
-            prov, model = "groq", STRONG.split("/", 1)[1]
             content = TEXT_PROMPT_HEAD + ask + "\n\n" + tx_text
         try:
             _n, ans, _dt = self._call(prov, keys[prov], model, [{"role": "user", "content": content}])
@@ -368,21 +372,40 @@ class Solver:
             two = score.most_common(2)
             return len(two) == 2 and two[0][1] - two[1][1] < 1.2
 
+        voted = {n for n, _a in answers}
+        now = time.time()
         judge = None  # a doubtful copy is not checked by a text model but by looking again
         if doubtful:
-            free = [t for t in cloud_vision if self.cooldown.get(f"{t[0]}/{t[1]}", 0) <= time.time()]
+            free = [
+                t for t in cloud_vision
+                if f"{t[0]}/{t[1]}" not in voted and self.cooldown.get(f"{t[0]}/{t[1]}", 0) <= now
+            ]
             if free:
-                judge = max(free, key=lambda t: wt(f"{t[0]}/{t[1]}"))[:2]
+                judge = max(free, key=lambda t: wt(f"{t[0]}/{t[1]}"))
             can_verify = judge is not None
         else:
-            can_verify = bool(keys.get("groq")) and self.cooldown.get(STRONG, 0) <= time.time()
+            candidates = [
+                t for t in ALL_TARGETS
+                if t[0] != "ollama"
+                and t[0] not in WEAK_PROVIDERS
+                and f"{t[0]}/{t[1]}" not in BACKUP
+                and keys.get(t[0])
+                and f"{t[0]}/{t[1]}" not in voted
+                and self.cooldown.get(f"{t[0]}/{t[1]}", 0) <= now
+                and (t[2] == "text" or image_url is not None)
+            ]
+            if any(f"{t[0]}/{t[1]}" == STRONG for t in candidates):
+                judge = next(t for t in candidates if f"{t[0]}/{t[1]}" == STRONG)
+            elif candidates:
+                judge = max(candidates, key=lambda t: wt(f"{t[0]}/{t[1]}"))
+            can_verify = judge is not None
 
         verified = False
         if opts and tx_text and can_verify and close_vote():
             self.q.put(("status", "Close vote, verifying each choice..."))
             vans = self._verify(keys, tx_text, image_url, judge)
             if vans:
-                base = "/".join(judge) if judge else STRONG
+                base = f"{judge[0]}/{judge[1]}" if judge else STRONG
                 vname = base + "#verify"
                 self.log(f"[verify] {base} -> {vans}")
                 kv = vote_key(vans, opts)
@@ -445,11 +468,12 @@ class Solver:
         )
         if skip_if_unchanged and cache_key == self._loop_key:
             return
-        self._loop_key = cache_key
+        self.last = None
         self._cache_key = cache_key
 
         hit = None if strict else self.cache.get(cache_key)
         if hit:
+            self._loop_key = cache_key
             self.q.put(("answer", hit["rec"]["final"]))
             self.q.put(("confidence", hit["rec"].get("confidence")))
             self.q.put(("status", "Done." + hit["note"] + " · from cache (same screen)"))
@@ -543,6 +567,7 @@ class Solver:
         self.history.append(rec)
         self.metrics.save()
         self.last = rec
+        self._loop_key = cache_key
         if not race and agree >= 2 and not doubtful and not tied:
             self.cache.put(cache_key, {"note": note, "rec": rec})
         self.q.put(("answer", winner))

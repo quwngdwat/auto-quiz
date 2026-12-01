@@ -3,6 +3,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from autoquiz.core.config import CLOUD_PROVIDERS, HOTKEYS, MODELS, PROVIDERS
+from autoquiz.engine.stats import load_dynamic_weights
 from autoquiz.ui.theme import BG, BORDER, CARD, CARD2, MUTED, ORANGE, TEXT
 
 
@@ -130,6 +131,7 @@ def delete_all(app):
         app.solver.metrics.clear()
         app.solver.cache.clear()
         app.solver.last = None
+        load_dynamic_weights([])
         app.log("History and statistics deleted.")
 
 

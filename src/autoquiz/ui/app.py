@@ -91,9 +91,21 @@ class App:
             self.log("WARNING: no system credential store; API keys would be saved as plain text.")
         self._bind_hotkey(self.hotkey)
         self.root.after(100, self._poll)
+        root.protocol("WM_DELETE_WINDOW", self._on_close)
         load_dynamic_weights(self.history.read())
         threading.Thread(target=self._ollama_init, daemon=True).start()
         threading.Thread(target=self._bg_refresh, daemon=True).start()
+
+    def _on_close(self):
+        self.solver.running.clear()
+        if self._hotkey_ref is not None:
+            try:
+                keyboard.remove_hotkey(self._hotkey_ref)
+            except Exception:
+                pass
+            self._hotkey_ref = None
+        self.solver.metrics.save()
+        self.root.destroy()
 
     def allowed(self):
         return [p for p in self.cfg.get("consent", []) if p in CLOUD_PROVIDERS]
@@ -134,6 +146,8 @@ class App:
         self.cfg["history_enabled"], self.cfg["history_days"] = self.history.enabled, days
         save_cfg(self.cfg)
         removed = self.history.purge_expired()
+        if removed:
+            load_dynamic_weights(self.history.read())
         self.log(f"Privacy saved. Expired history rows removed: {removed}")
 
     def mark(self, ok):
@@ -506,8 +520,12 @@ class App:
         save_cfg(self.cfg)
         self._refresh_key_label()
         self.solver.cooldown.clear()
-        self.log("Keys saved in the system credential store." if secure else
-                 "WARNING: no credential store, keys saved as PLAIN TEXT. Install 'keyring'.")
+        if secure:
+            self.log("Keys saved in the system credential store.")
+        elif self.secrets.secure:
+            self.log("WARNING: could not save or remove key(s) in the credential store; using config fallback.")
+        else:
+            self.log("WARNING: no credential store, keys saved as PLAIN TEXT. Install 'keyring'.")
 
     def log(self, text):
         self.q.put(("log", redact(text, [self.get_key(p) for p in CLOUD_PROVIDERS])))

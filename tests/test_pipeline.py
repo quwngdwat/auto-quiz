@@ -175,3 +175,81 @@ def test_verify_overrides_stale_early_top(monkeypatch):
         reading, KEYS, set(), [], [], None, "1",
     )
     assert top == "2" and winner == "2) Kyoto"
+
+
+def test_verify_never_lets_an_already_voted_model_vote_twice(monkeypatch):
+    app = make_app()
+    reading = aq.Reading("Q?\n1) Osaka\n2) Kyoto\n3) Tokyo", True)
+    verify_calls = []
+
+    def fake_call(p, k, m, msgs, raw=False, min_timeout=0, **_):
+        verify_calls.append(f"{p}/{m}")
+        return f"{p}/{m}", "3) Tokyo", 0.01
+
+    monkeypatch.setattr(aq, "call_llm", fake_call)
+    # 2 Geminis vote 2 (2.7) and gpt-oss-120b already voted 3 (1.6); only those 3 have keys (groq + gemini)
+    # Note: groq/qwen3.8-27b and groq/openai/gpt-oss-20b have NOT voted yet, so if a verifier runs it must NOT be 120b!
+    winner, _note, top, _agree, *_rest = app._decide_winner(
+        [
+            ("gemini/gemini-3.5-flash-lite", "2) Kyoto"),
+            ("gemini/gemini-3.1-flash-lite", "2) Kyoto"),
+            ("groq/openai/gpt-oss-120b", "3) Tokyo"),
+        ],
+        {
+            "gemini/gemini-3.5-flash-lite": "2) Kyoto",
+            "gemini/gemini-3.1-flash-lite": "2) Kyoto",
+            "groq/openai/gpt-oss-120b": "3) Tokyo",
+        },
+        reading, KEYS, set(), [], [], None, None,
+    )
+    assert aq.STRONG not in verify_calls
+    # And if ALL enabled models already voted, no verify runs at all and 2) Kyoto wins (2.7 > 1.6)
+    verify_calls.clear()
+    winner2, _note2, top2, *_rest2 = app._decide_winner(
+        [
+            ("gemini/gemini-3.5-flash-lite", "2) Kyoto"),
+            ("gemini/gemini-3.1-flash-lite", "2) Kyoto"),
+            ("groq/openai/gpt-oss-120b", "3) Tokyo"),
+            ("groq/openai/gpt-oss-20b", "1) Osaka"),
+            ("groq/qwen/qwen3.8-27b", "1) Osaka"),
+        ],
+        {
+            "gemini/gemini-3.5-flash-lite": "2) Kyoto",
+            "gemini/gemini-3.1-flash-lite": "2) Kyoto",
+            "groq/openai/gpt-oss-120b": "3) Tokyo",
+            "groq/openai/gpt-oss-20b": "1) Osaka",
+            "groq/qwen/qwen3.8-27b": "1) Osaka",
+        },
+        reading, KEYS, set(), [], [], None, None,
+    )
+    assert verify_calls == [] and top2 == "2" and winner2 == "2) Kyoto"
+
+
+def test_failed_solve_clears_previous_last_so_wrong_cannot_misgrade(llm):
+    app = make_app()
+    app.solve_once()
+    assert app.last is not None
+    # Next capture has no usable models -> must clear app.last so mark(False) cannot grade the old question
+    app.opts["allowed"] = []
+    app.solve_once()
+    assert app.last is None and app.mark(False) is False
+
+
+def test_auto_loop_retries_after_failure(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    attempt = [0]
+
+    def flaky_call(provider, key, model, messages, raw=False, min_timeout=0, **_):
+        if attempt[0] == 0:
+            raise RuntimeError("temporary outage")
+        if raw:
+            return f"{provider}/{model}", "Q?\n1) a\n2) b", 0.0
+        return f"{provider}/{model}", "1) a", 0.0
+
+    monkeypatch.setattr(aq, "call_llm", flaky_call)
+    app = make_app(mode=0)
+    app.solve_once(skip_if_unchanged=True)
+    assert app.last is None  # first attempt failed -> must NOT set _loop_key
+    attempt[0] = 1
+    app.solve_once(skip_if_unchanged=True)
+    assert app.last is not None and app.last["final"] == "1) a"

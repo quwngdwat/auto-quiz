@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from autoquiz.capture.image_processor import to_data_url
+from autoquiz.core.exceptions import RateLimited
 from autoquiz.engine import voting
 from autoquiz.providers.base import GenerateResult
 from benchmarks import runner
@@ -300,3 +301,57 @@ def test_cli_mock_partial_interrupt_and_resume(tmp_path, monkeypatch):
     # Check unused helpers imported cleanly
     assert bootstrap_accuracy_diff([_ev("1", correct=True)], [_ev("1", correct=True)])["accuracy_delta"] == 0.0
     assert ModelResponseRecord("m", "p", "a", "1", 0.1).model == "m"
+
+
+def test_resume_refuses_mismatched_mode_seed_or_dataset_and_skips_corrupt_lines(tmp_path):
+    ds = load_dataset(V2_DIR)
+    by_prompt = {q.question: q for q in ds.questions}
+    pricing = load_pricing()
+    out_dir = tmp_path / "ckpt_test"
+
+    # Run mock with seed 42
+    assert runner.main(["--dataset", str(V2_DIR), "--strategy", "single", "--mock", "--seed", "42", "--out-dir", str(out_dir)]) == 0
+    ckpt = out_dir / "checkpoint.jsonl"
+
+    # 1. --live --resume must refuse a --mock checkpoint
+    with pytest.raises(ValueError, match="execution_mode"):
+        strats = build_strategies(["single"], {"groq": "k", "gemini": "k"}, pricing, ds.path, seed=42)
+        run_benchmark(ds, strats, make_mock_executor(seed=42, questions_by_prompt=by_prompt), pricing, seed=42, mock=False, checkpoint_path=ckpt)
+
+    # 2. Different seed must refuse --resume
+    assert runner.main(["--dataset", str(V2_DIR), "--strategy", "single", "--mock", "--seed", "99", "--resume", "--out-dir", str(out_dir)]) == 2
+
+    # 3. Corrupted trailing JSON line in checkpoint is skipped gracefully on matching --resume
+    with open(ckpt, "a", encoding="utf-8") as f:
+        f.write('{"strategy": "single", "truncated": \n')
+    assert runner.main(["--dataset", str(V2_DIR), "--strategy", "single", "--mock", "--seed", "42", "--resume", "--out-dir", str(out_dir)]) == 0
+
+
+def test_rate_limited_question_is_not_recorded_as_wrong(tmp_path):
+    ds = load_dataset(V2_DIR)
+    pricing = load_pricing()
+    ckpt = tmp_path / "rl_ckpt.jsonl"
+    calls = [0]
+
+    def rl_executor(provider, model, messages, raw, min_timeout):
+        calls[0] += 1
+        if calls[0] >= 3:
+            raise RateLimited(f"{provider}/{model}", 120)
+        return GenerateResult(f"{provider}/{model}", "1) x", 0.05, 50, 10)
+
+    strats = build_strategies(["single"], {"groq": "k"}, pricing, ds.path, seed=42)
+    rep = run_benchmark(ds, strats, rl_executor, pricing, seed=42, mock=False, checkpoint_path=ckpt)
+    assert rep["metadata"]["interrupted"] is True
+    assert "rate limited" in rep["metadata"]["rate_limited"].lower()
+    # Only the 2 completed validation questions were saved; the rate-limited 3rd was NOT recorded as wrong
+    lines = [ln for ln in ckpt.read_text(encoding="utf-8").splitlines() if ln.strip() and '"_meta"' not in ln]
+    assert len(lines) == 2
+
+
+def test_v2_test_split_options_are_balanced():
+    from collections import Counter
+
+    ds = load_dataset(V2_DIR)
+    for split in ("train", "validation", "test"):
+        counts = Counter(q.correct_answer for q in ds.by_split(split) if q.is_multiple_choice)
+        assert max(counts.values()) - min(counts.values()) <= 1

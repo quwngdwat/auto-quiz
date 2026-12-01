@@ -1,23 +1,20 @@
-import json
+"""Unit tests for autoquiz.engine.evaluation (calibration, metrics, McNemar, markdown report)."""
 from collections import Counter
 from pathlib import Path
 
 import pytest
 
-from autoquiz import benchmark
-from autoquiz.core.exceptions import RateLimited
 from autoquiz.engine import evaluation as ev
+from benchmarks.loader import load_dataset
 
-DATASET = str(Path(__file__).parent.parent / "benchmarks" / "dataset.jsonl")
+V2_DIR = Path(__file__).resolve().parent.parent / "benchmarks" / "datasets" / "v2"
 
 
 def test_dataset_is_well_formed_and_balanced():
-    rows = benchmark.read_jsonl(DATASET)
-    assert len({r["id"] for r in rows}) == len(rows) == 60
-    for r in rows:
-        assert len(set(r["options"])) == 4 and r["answer"] in ev.CHOICES
-    for split in ("validation", "test"):
-        counts = Counter(r["answer"] for r in rows if r["split"] == split)
+    ds = load_dataset(V2_DIR)
+    for split in ("train", "validation", "test"):
+        counts = Counter(q.correct_answer for q in ds.by_split(split) if q.is_multiple_choice)
+        assert set(counts) == {"A", "B", "C", "D"}
         assert max(counts.values()) - min(counts.values()) <= 1
 
 
@@ -42,56 +39,29 @@ def test_binning_and_threshold():
 
 def synthetic_rows():
     """Made-up replies used to test the arithmetic only. They are not benchmark results."""
-    rows = []
-    for i, q in enumerate(benchmark.read_jsonl(DATASET)):
-        wrong = q["answer"] % 4 + 1
+    ds = load_dataset(V2_DIR)
+    items = [
+        ev.Item(q.id, q.split, q.correct_choice_number() or 1)
+        for q in ds.questions if q.split in ("validation", "test") and q.is_multiple_choice
+    ]
+    responses: dict[str, dict[str, ev.Response]] = {}
+    for i, item in enumerate(items):
+        wrong = item.answer % 4 + 1
         for model, bad_every in (("t/a", 5), ("t/b", 4), ("t/c", 3)):
-            rows.append({"model": model, "id": q["id"], "latency": 1.0,
-                         "choice": wrong if i % bad_every == 0 else q["answer"]})
-    return rows
+            responses.setdefault(model, {})[item.qid] = ev.Response(
+                wrong if i % bad_every == 0 else item.answer, 1.0, 0.001 if model == "t/a" else 0.0,
+            )
+    return items, responses
 
 
-def test_report_compares_all_methods(tmp_path, capsys):
-    text = benchmark.report(benchmark.read_jsonl(DATASET), synthetic_rows(), {"t/a": 0.001})
+def test_report_compares_all_methods():
+    items, responses = synthetic_rows()
+    text = ev.to_markdown(ev.compare(items, responses))
     for name in ("single: t/a", "majority voting", "weighted voting", "weighted + calibration",
                  "weighted + abstention"):
         assert name in text
-    path = tmp_path / "r.jsonl"
-    path.write_text("".join(json.dumps(r) + "\n" for r in synthetic_rows()))
-    prices = tmp_path / "p.json"
-    prices.write_text('{"t/a": 1}')
-    assert benchmark.main(["report", str(path), "--dataset", DATASET, "--prices", str(prices)]) == 0
-    path.write_text(json.dumps(synthetic_rows()[0]) + "\n")
-    assert benchmark.main(["report", str(path), "--dataset", DATASET]) == 1
-    assert "incomplete" in capsys.readouterr().err
 
 
 def test_a_missing_split_is_an_error():
     with pytest.raises(ValueError):
         ev.compare([ev.Item("a", "test", 1)], {"m": {}})
-
-
-def test_collect_resumes_and_stops_on_rate_limit(tmp_path):
-    data = benchmark.read_jsonl(DATASET)[:3]
-    out = str(tmp_path / "x" / "r.jsonl")
-    seen = []
-
-    def llm(provider, key, model, messages):
-        seen.append(model)
-        if len(seen) == 2:
-            raise RuntimeError("boom")
-        if len(seen) == 3 and len(benchmark.read_jsonl(out)) >= 2:
-            raise RateLimited("p/m", 5)
-        return "p/m", f"{data[0]['answer']}) {data[0]['options'][data[0]['answer'] - 1]}", 0.1
-
-    assert benchmark.collect(data, [("p", "m")], {"p": "k"}, out, llm=llm, pause=0) == 2
-    assert benchmark.collect(data, [("p", "m")], {"p": "k"}, out, llm=llm, pause=0) == 2
-    rows = benchmark.read_jsonl(out)
-    assert rows[0]["choice"] == data[0]["answer"] and rows[1]["error"] == "boom" and len(rows) == 4
-    assert rows[2]["error"] == "" and rows[3]["error"] == ""
-
-
-def test_collect_without_keys(monkeypatch, capsys):
-    for name in ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "COHERE_API_KEY"):
-        monkeypatch.delenv(name, raising=False)
-    assert benchmark.main(["collect", "--dataset", DATASET, "--out", "unused"]) == 2

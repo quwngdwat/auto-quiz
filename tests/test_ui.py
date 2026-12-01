@@ -261,3 +261,32 @@ def test_open_settings_uses_single_separate_window(monkeypatch):
 
     win1.protocols["WM_DELETE_WINDOW"]()
     assert app._settings_win is None and win1.closed
+
+
+def test_delete_all_resets_dynamic_weights_and_on_close_cleans_up(monkeypatch):
+    app_mod = _import_app_module()
+    from autoquiz.engine import voting
+    from autoquiz.ui import settings as settings_mod
+
+    app = _make_fake_app(app_mod)
+    saved = [False]
+    destroyed = [False]
+    app.solver = types.SimpleNamespace(
+        running=types.SimpleNamespace(clear=lambda: None),
+        metrics=types.SimpleNamespace(clear=lambda: None, save=lambda: saved.__setitem__(0, True)),
+        cache=types.SimpleNamespace(clear=lambda: None),
+        last={"final": "1) a"},
+    )
+    app._hotkey_ref = None
+    app.root.destroy = lambda: destroyed.__setitem__(0, True)
+
+    try:
+        voting.DYN_MULT["groq/m"] = 1.5
+        monkeypatch.setattr(settings_mod.messagebox, "askyesno", lambda *_a, **_kw: True)
+        settings_mod.delete_all(app)
+        assert voting.DYN_MULT == {}
+    finally:
+        voting.DYN_MULT.clear()
+
+    app._on_close()
+    assert saved[0] is True and destroyed[0] is True

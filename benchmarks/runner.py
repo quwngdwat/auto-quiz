@@ -97,6 +97,9 @@ def main(argv: list[str] | None = None) -> int:
             keys=eff_keys,
         )
         paths = write_reports(report, out_dir, secrets=secrets)
+    except ValueError as e:
+        print(redact(f"Error: {e}", secrets), file=sys.stderr)
+        return 2
     except Exception as e:
         print(redact(f"Benchmark error: {e}", secrets), file=sys.stderr)
         return 1
