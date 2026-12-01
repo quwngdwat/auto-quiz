@@ -6,3 +6,12 @@ quiz_history.jsonl
 __pycache__/
 *.pyc
 .venv/
+quiz_metrics.json
+quiz_metrics.json.tmp
+quiz_history.jsonl.tmp
+benchmarks/results/
+build/
+dist/
+*.egg-info/
+.coverage
+*.spec

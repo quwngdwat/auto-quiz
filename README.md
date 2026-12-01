@@ -2,8 +2,8 @@
 
 # Auto Solve
 
-**A lightweight, always-on-top desktop quiz helper for self-study.**
-Press one global hotkey to hide the window, capture your screen or a custom region, query multiple free cloud AI providers and local Ollama models in parallel, and display the consensus answer — preserving math symbols, formulas, code, and LaTeX formatting.
+**A transparent desktop study helper.**
+Press a hotkey to capture your screen or a custom region, query multiple free cloud AI providers and local Ollama models in parallel, and display the consensus answer — preserving math symbols, formulas, code, and LaTeX formatting.
 
 [![Python](https://img.shields.io/badge/Python-3.x-3776AB?style=for-the-badge&logo=python&logoColor=white)](#installation-windows)
 [![Platform](https://img.shields.io/badge/Platform-Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white)](#installation-windows)
@@ -21,20 +21,21 @@ Press one global hotkey to hide the window, capture your screen or a custom regi
 </div>
 
 > [!WARNING]
-> **For practice and self-study only.** Do not use this tool on exams, assessments, or graded coursework where AI assistance is prohibited.
+> **For practice, self-study and other places where AI help is allowed.** Do not use this tool on exams, assessments, or graded coursework where AI assistance is prohibited.
 
 ---
 
 ## Features
 
-- **Stealth One-Key Capture** — Press a global hotkey (default `` ` ``) to hide the window (`alpha = 0.0`), capture the screen without blocking your view, and restore automatically. Press again while running to abort early.
+- **One-Key Capture** — Press the hotkey (default `F9`). The window turns transparent for a moment so its own text is not captured, then returns. Press again to stop.
+- **You control the data** — Nothing goes to a cloud provider without your consent; history can be limited, disabled or deleted.
 - **Flexible Capture Modes** — Captures your primary monitor (`monitors[1]`) and trims plain margins (never by brightness, so grey text in dark themes is kept), or lets you drag-select a saved **Custom region** (`Esc` or right-click cancels).
 - **Careful Reading** — Screens are sent as lossless PNG (JPEG only when very large). In *Accurate* and *Max* modes two models copy the question independently; if numbers, symbols, negations, words or choices differ, a third one is asked. When no two agree, text-only models count half, the tie-breaker looks at the picture again and the status line warns you. The copied question is shown in the log.
 - **Multi-Provider Parallel Voting** — Queries **Google Gemini**, **Groq**, **OpenRouter**, **Cohere**, and **Ollama (Local AI)** concurrently and aggregates answers via weighted voting.
 - **Math, Code & LaTeX Preserved** — Handles multiple-choice, tables, short-answer, SQL/code, and math/science problems. Keeps Unicode symbols (`σ, Π, ⋈, ∫, Σ, √, ≤, ≠...`) and LaTeX (`\frac`, `\sqrt`, etc.) intact. Equivalent notations (`\frac{1}{2}` vs `1/2`, `x^{2}` vs `x²`, `\leq` vs `≤`) merge when voting, while distinct symbols (`Σ` vs `σ`, `O(n)` vs `o(n)`) stay separate.
 - **Option Alignment & Tie-Breaking** — Transcribes numbered options (`1)`–`4)`), fuzzy-matches model replies against option text to fix off-by-one choices, and runs a `groq/openai/gpt-oss-120b#verify` tie-breaker (a vision model if the copied question is doubtful) when top two options are within `1.2` points.
 - **Dynamic Accuracy Weighting** — Grade answers with **Correct** or **Wrong** to log feedback to `quiz_history.jsonl`. Once a model has `>= 8` graded questions, its voting weight auto-scales between `0.5x` and `1.6x`.
-- **Smart Cache & Cooldowns** — 10-minute MD5 screen cache for instant repeat hits, plus automatic cooldown tracking on HTTP `429`, `404`, and `5xx` errors.
+- **Smart Cache & Cooldowns** — 10-minute screen cache for instant repeat hits, plus automatic cooldown tracking on HTTP `429`, `404`, and `5xx` errors.
 - **Quality-of-Life Extras** — Click any displayed answer to copy it to your clipboard, enable **Auto loop** (`0.5s`–`30s` delay), and enjoy non-blocking synthesized Windows audio cues.
 
 ---
@@ -44,7 +45,7 @@ Press one global hotkey to hide the window, capture your screen or a custom regi
 ```mermaid
 flowchart TD
     A["Hotkey / Solve now"] --> B["Hide window & capture screen/region (mss)"]
-    B --> C{"10-min MD5 cache hit?\n(non-Max mode)"}
+    B --> C{"10-min cache hit?\n(non-Max mode)"}
     C -- Yes --> Z["Return cached answer"]
     C -- No --> D["Parallel Vision Models\n(Gemini, Groq Qwen, Ollama, OpenRouter)"]
     D --> E["Question copied by two models\n(third if they differ, Tesseract-OCR fallback)"]
@@ -57,7 +58,7 @@ flowchart TD
     I --> J
 ```
 
-1. **Capture & Cache Check** — Sets window opacity to `0.0`, captures via `mss`, and checks the 10-minute in-memory MD5 cache (skipped in *Max accuracy* mode).
+1. **Capture & Cache Check** — Sets window opacity to `0.0`, captures via `mss`, and checks the 10-minute in-memory cache (skipped in *Max accuracy* mode).
 2. **Parallel Vision & Transcription** — Queries vision models in parallel while the question, tables, and numbered options (`1)`–`4)`) are copied as text (twice, outside *Fastest* mode).
 3. **Text-Only Solvers** — `gpt-oss-120b`, `gpt-oss-20b`, and Cohere solve from the vision transcript, falling back to local **Tesseract-OCR** if transcription fails.
 4. **Weighted Voting & Early Stopping** — Normalizes answers only for comparison (preserving displayed formatting). In *Accurate* mode, stops early once the leader has **3** non-weak model agreements across **2+** providers or an unbeatable lead (waiting up to `6s` for `gpt-oss-120b`), and only if at least one model that saw the picture agrees.
@@ -135,7 +136,7 @@ py -m pip install -r requirements.txt
 ### 3. Run
 
 ```bash
-py autoquiz.py
+py run.py
 ```
 
 ---
@@ -144,7 +145,7 @@ py autoquiz.py
 
 ### Cloud API Keys
 
-Add keys via **Settings -> API KEYS -> Save keys** inside the app, or via environment variables (`quiz_config.json` takes precedence):
+Add keys via **Settings -> API KEYS -> Save keys** (stored in Windows Credential Manager), or via environment variables (saved keys take precedence):
 
 | Provider | Environment Variable | `quiz_config.json` Key | Get Key |
 | :--- | :--- | :--- | :--- |
@@ -165,15 +166,17 @@ Add keys via **Settings -> API KEYS -> Save keys** inside the app, or via enviro
 
 ### Hotkeys & `quiz_config.json`
 
-- **Default hotkey:** `` ` `` (backtick)
-- **Built-in presets:** `` ` ``, `f1`, `f2`, `f4`, `f8`, `f9`, `f10`, `alt+q`, `alt+s`, `ctrl+space`, `caps lock`, `insert` (or any custom `keyboard` combo).
+- **Default hotkey:** `F9`
+- **Built-in presets:** `` ` ``, `f1`, `f2`, `f4`, `f8`, `f9`, `f10`, `alt+q`, `alt+s`, `ctrl+space`, `insert` (or any custom `keyboard` combo).
 
 <details>
 <summary><strong><code>quiz_config.json</code> reference</strong></summary>
 
 | Key | Description |
 | :--- | :--- |
-| `api_key`, `gemini_key`, `openrouter_key`, `cohere_key` | Cloud provider API keys (plain text) |
+| `api_key`, `gemini_key`, `openrouter_key`, `cohere_key` | Only used when no system credential store is available (plain text) |
+| `consent` | Cloud providers allowed to receive data |
+| `history_enabled`, `history_days` | History on/off and retention (`0` = forever) |
 | `hotkey` | Global capture/stop hotkey (default `` "`" ``) |
 | `capture_mode` | `"Full screen"` or `"Custom region"` |
 | `region` | Saved `[left, top, width, height]` or dict for custom region |
@@ -188,7 +191,7 @@ Add keys via **Settings -> API KEYS -> Save keys** inside the app, or via enviro
 
 1. **Select capture area** — Keep **Full screen** (auto-crops bright quiz area) or switch to **Custom region** -> **Select** and drag over the quiz window.
 2. **Pick mode & model** — Keep **Auto (race all)** + **Accurate (vote)** for best balance.
-3. **Solve** — Click **Solve now** or press your hotkey (default `` ` ``). Enable **Auto loop** (`0.5s`–`30s`) for continuous capture.
+3. **Solve** — Click **Solve now** or press your hotkey (default `F9`). Enable **Auto loop** (`0.5s`–`30s`) for continuous capture.
 4. **Copy & grade** — Click the answer text to copy to clipboard; click **Correct** or **Wrong** to train dynamic weights.
 
 <details>
@@ -206,28 +209,34 @@ $$\text{multiplier} = \text{clamp}\left(0.4 + 1.2 \times \frac{\text{good} + 1}{
 
 ## Testing
 
-Run the offline unit & mock end-to-end test suite (no API keys or network required):
-
 ```bash
-py -m pytest test_autoquiz.py
+py -m pip install -e ".[dev]"
+py -m pytest --cov
+ruff check .
+mypy
 ```
+
+The tests use fake providers: no API keys or network.
+
+## Documentation
+
+[Architecture](docs/ARCHITECTURE.md) • [Benchmark](docs/BENCHMARK.md) • [Threat model](docs/THREAT_MODEL.md) • [Changelog](CHANGELOG.md)
 
 ---
 
 ## Local Files & Privacy
 
-> [!NOTE]
-> `quiz_config.json` (contains plain-text API keys) and `quiz_history.jsonl` are both listed in `.gitignore` so they are never committed to Git.
-
-- Screen captures and transcripts are sent only to cloud providers you configured with a key.
-- Close sensitive windows before using **Full screen**, isolate the quiz with **Custom region**, or remove all cloud keys and use **Ollama** for 100% offline inference.
+- API keys: system credential store (`keyring`). Without one they are saved as plain text and the app warns.
+- `quiz_config.json`, `quiz_history.jsonl`, `quiz_metrics.json` stay on your computer and are git-ignored. History is not encrypted.
+- Screenshots are not written to disk. Only providers you allowed receive them.
+- For offline use, untick every cloud provider and use a local Ollama model.
 
 <details>
 <summary><strong>Limitations & Troubleshooting</strong></summary>
 
 - **The AI reads the question wrong:** Use **Custom region** around just the question and choices (Gemini and Groq give each image a fixed token budget, so a tight region means sharper text), zoom the page in, and compare *What the AI read* in the log with your screen.
 - **Primary monitor only:** Full-screen capture targets `monitors[1]`. Move your quiz window to your primary display.
-- **Hotkey ignored in elevated apps:** Run your terminal / `py autoquiz.py` as Administrator if the target app runs elevated.
+- **Hotkey ignored in elevated apps:** Run your terminal / `py run.py` as Administrator if the target app runs elevated.
 - **Text-only models skipped:** They require a working vision model or **Tesseract-OCR** installed in a supported path.
 - **Audio cues:** Uses Windows `winsound` (silently disabled on non-Windows OS).
 - **Rate limits (`429`):** Check the in-app log panel for `[paused]` cooldown timers or `[error]` details.

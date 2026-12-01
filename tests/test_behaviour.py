@@ -1,13 +1,11 @@
 """Offline tests (no API keys, no network).  Run:  py -m pytest test_autoquiz.py"""
-import queue
 import threading
 import time
 import unicodedata
 
 import pytest
+from helpers import aq, make_app, outputs  # noqa: F401
 from PIL import Image
-
-import autoquiz as aq
 
 
 @pytest.mark.parametrize("ans", [
@@ -58,12 +56,12 @@ def test_free_text_joins_the_matching_choice():
     assert aq.vote_key("Tokyo", {1: "Osaka", 2: "Tokyo"}) == "2"
 
 
-def test_damaged_history_line_is_skipped(tmp_path, monkeypatch):
+def test_damaged_history_line_is_skipped(tmp_path):
     p = tmp_path / "h.jsonl"
     p.write_text('{"final": "1) a", "answers": {}}\n{broken\n', encoding="utf-8")
-    monkeypatch.setattr(aq, "HISTORY_FILE", str(p))
-    assert len(aq.read_history()) == 1
-    assert "Questions solved: 1" in aq.stats_text()
+    rows = aq.HistoryStore(str(p)).read()
+    assert len(rows) == 1
+    assert "Questions solved: 1" in aq.stats_text(rows)
 
 
 # ---------- end to end with fake providers ----------
@@ -71,34 +69,13 @@ TRANSCRIPT = "What is the capital of Japan?\n1) Osaka\n2) Kyoto\n3) Tokyo\n4) Na
 KEYS = {"groq": "k", "gemini": "k", "openrouter": "", "cohere": "", "ollama": "local"}
 
 
-def make_app(mode=1, keys=KEYS):
-    app = aq.App.__new__(aq.App)
-    app.q, app.cooldown, app._cache, app.last = queue.Queue(), {}, {}, None
-    app.running = threading.Event()
-    app.running.set()
-    app.ollama_target = lambda: None
-    app._hide_and_grab = lambda region=None: Image.new("RGB", (200, 100), "white")
-    app.opts = {"keys": keys, "region": None, "model": "Auto (race all)",
-                "mode": aq.MODES[mode], "sound": False}
-    return app
-
-
-def outputs(app):
-    out = {}
-    while not app.q.empty():
-        kind, val = app.q.get()
-        out[kind] = val
-    return out
-
-
 @pytest.fixture
 def fake(monkeypatch, tmp_path):
-    monkeypatch.setattr(aq, "HISTORY_FILE", str(tmp_path / "h.jsonl"))
-    monkeypatch.setattr(aq, "HAS_OCR", False)
+    monkeypatch.chdir(tmp_path)
     behaviour = {"delay": {}, "answer": {}, "raise": {}, "transcript": {}, "prompt": {}}
     calls = []
 
-    def call_llm(provider, key, model, messages, raw=False, min_timeout=0):
+    def call_llm(provider, key, model, messages, raw=False, min_timeout=0, **_):
         name = f"{provider}/{model}"
         if raw:
             return name, behaviour["transcript"].get(name, TRANSCRIPT), 0.01
@@ -238,7 +215,7 @@ def test_latex_transcript_and_unicode_votes_end_to_end(fake, monkeypatch):
     transcript = ("Biểu thức nào chọn các bộ có a>1?\n1) $$\n\\pi_{a>1}(R)\n$$\n"
                   "2) $$\n\\sigma_{a>1}(R)\n$$\n3) $$\nR \\bowtie S\n$$")
     fake_call = aq.call_llm
-    monkeypatch.setattr(aq, "call_llm", lambda p, k, m, msgs, raw=False, min_timeout=0:
+    monkeypatch.setattr(aq, "call_llm", lambda p, k, m, msgs, raw=False, min_timeout=0, **_:
                         (f"{p}/{m}", transcript, 0.01) if raw else fake_call(p, k, m, msgs, min_timeout=min_timeout))
     for i, (p, m, _k) in enumerate(aq.ALL_TARGETS):
         fake["answer"][f"{p}/{m}"] = "2) σ_{a>1}(R)" if i % 2 else "1) σ_a>1(R)"
@@ -344,14 +321,14 @@ def test_one_wrong_copy_is_outvoted(fake):
 def test_failed_reader_is_replaced(fake, monkeypatch):
     inner = aq.call_llm
 
-    def call(p, k, m, msgs, raw=False, min_timeout=0):
+    def call(p, k, m, msgs, raw=False, min_timeout=0, **_):
         if raw and f"{p}/{m}" == G31:
             raise RuntimeError("cut-off reply")
         return inner(p, k, m, msgs, raw=raw, min_timeout=min_timeout)
 
     monkeypatch.setattr(aq, "call_llm", call)
     r = aq.transcribe(KEYS, [("gemini", "gemini-3.1-flash-lite", "vision"), ("gemini", "gemini-3.5-flash-lite", "vision"),
-                             ("groq", "qwen/qwen3.8-27b", "vision")], "data:,", {}, check=True)
+                             ("groq", "qwen/qwen3.8-27b", "vision")], "data:,", {}, check=True, llm=aq.call_llm)
     assert r.sure is True and r.text == TRANSCRIPT
 
 
@@ -367,7 +344,7 @@ def test_doubtful_copy_lets_the_image_readers_win(fake):
     out = outputs(app)
     assert out["answer"].startswith("3)")
     assert "hard to read" in out["status"]
-    assert app._cache == {}
+    assert len(app.cache) == 0
 
 
 def test_early_stop_needs_a_model_that_saw_the_picture():
@@ -404,13 +381,14 @@ def test_sampling_settings(monkeypatch):
 
 
 def test_ollama_prefers_the_model_that_reads_best():
-    app = aq.App.__new__(aq.App)
-    app.cfg, app._ol_names = {}, ["llava:latest", "llama3.2-vision", "qwen2.5vl:7b"]
+    app = make_app()
+    del app.ollama_target
+    app.preferred_local, app._ol_names = "", ["llava:latest", "llama3.2-vision", "qwen2.5vl:7b"]
     assert app.ollama_target()[1] == "qwen2.5vl:7b"
     app._ol_names = ["gemma3:1b", "llava:latest"]        # gemma3:1b cannot see images
     assert app.ollama_target()[1:] == ("llava:latest", "vision")
     app._ol_names = ["llava:latest", "llama3.2-vision", "qwen2.5vl:7b"]
-    app.cfg = {"ollama_model": "llava:latest"}           # a pinned model is still respected
+    app.preferred_local = "llava:latest"           # a pinned model is still respected
     assert app.ollama_target()[1] == "llava:latest"
     assert aq.is_weak("ollama/llava:latest") and aq.wt("ollama/llava:latest") < aq.wt("ollama/qwen2.5vl:7b")
 
@@ -418,7 +396,7 @@ def test_ollama_prefers_the_model_that_reads_best():
 def test_slow_double_read_is_still_used(fake, monkeypatch):
     inner = aq.call_llm
 
-    def call(p, k, m, msgs, raw=False, min_timeout=0):
+    def call(p, k, m, msgs, raw=False, min_timeout=0, **_):
         if raw:
             time.sleep(3.5)  # the vision answers arrive long before this
         return inner(p, k, m, msgs, raw=raw, min_timeout=min_timeout)
@@ -444,4 +422,4 @@ def test_the_fuller_of_two_agreeing_copies_is_used(fake):
     shorter = LONG.replace("đã nêu ở trên", "đã nêu")
     fake["transcript"][G31], fake["transcript"][G35] = shorter, LONG   # the preferred model dropped two words
     readers = [("gemini", "gemini-3.1-flash-lite", "vision"), ("gemini", "gemini-3.5-flash-lite", "vision")]
-    assert aq.transcribe(KEYS, readers, "data:,", {}, check=True) == aq.Reading(LONG, True)
+    assert aq.transcribe(KEYS, readers, "data:,", {}, check=True, llm=aq.call_llm) == aq.Reading(LONG, True)

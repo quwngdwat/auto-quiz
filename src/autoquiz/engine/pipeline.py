@@ -1,0 +1,495 @@
+"""The solving flow. Knows nothing about tkinter or any particular provider's protocol."""
+import hashlib
+import queue
+import threading
+import time
+from collections.abc import Callable
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+
+from autoquiz.capture.image_processor import to_data_url
+from autoquiz.capture.ocr import HAS_OCR, ocr_fallback
+from autoquiz.core.config import (
+    ACCURATE_DEADLINE,
+    ALL_TARGETS,
+    BACKUP,
+    HARD_DEADLINE,
+    MODELS,
+    MODES,
+    STRICT_DEADLINE,
+    STRONG,
+    WEIGHTS,
+)
+from autoquiz.core.exceptions import Cancelled, RateLimited
+from autoquiz.core.logger import redact
+from autoquiz.engine.normalization import OPTION_RE, parse_options, resolve_answer, valid_answer, vote_key
+from autoquiz.engine.prompts import TEXT_PROMPT_HEAD, TRANSCRIBE_PROMPT, VISION_PROMPT, text_prompt
+from autoquiz.engine.stats import load_dynamic_weights
+from autoquiz.engine.transcription import is_doubtful, transcribe
+from autoquiz.engine.voting import early_stop, tally, wt
+from autoquiz.providers.ollama_models import ollama_kind, ollama_models, ollama_rank
+from autoquiz.providers.registry import call_llm
+from autoquiz.storage.cache import TTLCache
+from autoquiz.storage.history_store import HistoryStore
+from autoquiz.storage.metrics import Metrics
+
+PROMPT_VERSION = hashlib.sha256(
+    (VISION_PROMPT + TEXT_PROMPT_HEAD + TRANSCRIBE_PROMPT).encode()
+).hexdigest()[:12]
+
+
+def iter_done(jobs, timeout):
+    """Yield finished futures, plus None about every 0.2s so the caller can check stop conditions."""
+    end = time.time() + timeout
+    waiting = set(jobs)
+    while waiting and time.time() < end:
+        done, waiting = wait(waiting, timeout=0.2, return_when=FIRST_COMPLETED)
+        yield from done
+        yield None
+
+
+class Once:
+    """Run an expensive function once, even when several threads ask at the same time."""
+
+    def __init__(self, fn):
+        self._fn, self._lock, self._done, self._value = fn, threading.Lock(), False, None
+
+    def __call__(self):
+        with self._lock:
+            if not self._done:
+                self._value, self._done = self._fn(), True
+            return self._value
+
+
+class Solver:
+    """Events go to `self.q` as (kind, value): answer, status, log, done."""
+
+    def __init__(self, capture: Callable, history=None, metrics=None, cache=None, llm=call_llm,
+                 events=None, sound=lambda kind: None, list_local_models=ollama_models,
+                 ocr_reader=ocr_fallback, has_ocr=HAS_OCR, preferred_local=""):
+        self.capture = capture
+        self.history = history if history is not None else HistoryStore()
+        self.metrics = metrics if metrics is not None else Metrics()
+        self.cache = cache if cache is not None else TTLCache()
+        self.llm = llm
+        self.q = events if events is not None else queue.Queue()
+        self.sound = sound
+        self.list_local_models = list_local_models
+        self.ocr_reader, self.has_ocr = ocr_reader, has_ocr
+        self.preferred_local = preferred_local
+        self.running = threading.Event()
+        self.cooldown: dict[str, float] = {}
+        self.opts: dict = {}
+        self.last = None
+        self._cache_key = None
+        self._ol_names: list[str] = []
+        self._secrets: tuple[str, ...] = ()
+
+    def log(self, text):
+        self.q.put(("log", redact(text, self._secrets)))
+
+    def _observe(self, name, event):
+        self.metrics.add(name, event)
+
+    def _call(self, provider, key, model, messages, raw=False, min_timeout=0):
+        name = f"{provider}/{model}"
+        self._secrets = tuple(dict.fromkeys((*self._secrets, key))) if len(key) >= 8 else self._secrets
+        if not self.running.is_set():
+            raise Cancelled(f"{name}: stopped")
+        try:
+            result = self.llm(provider, key, model, messages, raw=raw, min_timeout=min_timeout,
+                              cancelled=lambda: not self.running.is_set(), observer=self._observe)
+        except Cancelled:
+            raise
+        except Exception:
+            self.metrics.add(name, "fail")
+            raise
+        self.metrics.add(name, "ok")
+        self.metrics.add(name, "seconds", result[2])
+        return result
+
+    def run(self, loop=False, delay=1.5):
+        """Worker thread body."""
+        try:
+            while self.running.is_set():
+                self.solve_once()
+                if not loop:
+                    break
+                end = time.time() + delay
+                while time.time() < end and self.running.is_set():
+                    time.sleep(0.1)
+        except Exception as e:
+            self.log(f"Error: {e}")
+        finally:
+            self.running.clear()
+            self.metrics.save()
+            self.q.put(("done", None))
+
+    def mark(self, ok):
+        """The user graded the last result. -> False when there is nothing to grade."""
+        if not self.last:
+            return False
+        self.history.append({**self.last, "correct": bool(ok), "labeled_at": time.strftime("%Y-%m-%d %H:%M:%S")})
+        if not ok and self._cache_key:
+            self.cache.invalidate(self._cache_key)
+        load_dynamic_weights(self.history.read())
+        self.last = None
+        return True
+
+    def ollama_target(self, fresh=False):
+        if fresh:
+            self._ol_names = self.list_local_models()
+        names = self._ol_names
+        if not names:
+            return None
+        pref = self.preferred_local.strip()
+        vision = [n for n in names if ollama_kind(n) == "vision"]
+        pick = pref if pref in names else (min(vision, key=ollama_rank) if vision else names[0])
+        return ("ollama", pick, ollama_kind(pick))
+
+    def _solve_text(self, prov, model, key, tx_future, ocr, min_timeout):
+        text = None
+        if tx_future is not None:
+            try:
+                reading = tx_future.result(timeout=22)
+                text = reading.text if reading else None
+            except Exception:
+                text = None
+        if not text:
+            text = ocr()
+        if not text:
+            raise RuntimeError(f"{prov}/{model}: no question text (needs vision/OCR)")
+        if not self.running.is_set():
+            raise RuntimeError(f"{prov}/{model}: stopped")
+        return self._call(
+            prov, key, model, [{"role": "user", "content": f"{text_prompt(text)}\n\n{text}"}],
+            min_timeout=min_timeout,
+        )
+
+    def _note_limit(self, future):
+        """Record cooldowns even for requests that finish after we stopped waiting for them."""
+        if not future.cancelled() and isinstance(future.exception(), RateLimited):
+            e = future.exception()
+            self.cooldown[e.name] = time.time() + e.wait
+
+    def _pick_models(self, sel, keys):
+        ol = self.ollama_target()
+        if sel is not None and sel[0] == "ollama":
+            if ol is None:
+                self.log("Ollama is not running or has no model (open Ollama, run: ollama pull qwen2.5vl).")
+            targets = [ol] if ol else []
+        elif sel is None:
+            targets = ALL_TARGETS + ([ol] if ol else [])
+        else:
+            targets = [sel]
+
+        now = time.time()
+        usable = []
+        for prov, model, kind in targets:
+            name = f"{prov}/{model}"
+            if not keys.get(prov):
+                continue
+            if self.cooldown.get(name, 0) > now:
+                if sel is not None:
+                    self.log(f"{name}: rate limited, skipping (~{int(self.cooldown[name] - now)}s left)")
+                continue
+            usable.append((prov, model, kind))
+
+        # Text models need the question as text: from local OCR, or transcribed by a vision model.
+        def readable(models):
+            if self.has_ocr or any(t[2] == "vision" for t in models):
+                return models
+            return [t for t in models if t[2] != "text"]
+
+        if sel is None:
+            main = readable([t for t in usable if f"{t[0]}/{t[1]}" not in BACKUP])
+            if len(main) >= 2:
+                return main
+            if any(f"{t[0]}/{t[1]}" in BACKUP or t[0] == "ollama" for t in usable):
+                self.log("Main models unavailable, using backup models/Ollama...")
+        return readable(usable)
+
+    def _verify(self, keys, tx_text, image_url=None, judge=None):
+        """Tie-breaker: check every choice again, with the strongest text model, or - when the copied
+        question is doubtful - with a vision model (`judge`) that looks at the picture itself."""
+        ask = "\nCheck EVERY choice one by one (rule out wrong ones), then pick the single correct answer."
+        if judge:
+            prov, model = judge
+            content = [
+                {"type": "text", "text": VISION_PROMPT + ask},
+                {"type": "image_url", "image_url": {"url": image_url}},
+            ]
+        else:
+            prov, model = "groq", STRONG.split("/", 1)[1]
+            content = text_prompt(tx_text) + ask + "\n\n" + tx_text
+        try:
+            _n, ans, _dt = self._call(prov, keys[prov], model, [{"role": "user", "content": content}])
+        except RateLimited as e:
+            self.cooldown[e.name] = time.time() + e.wait
+            self.log(f"[verify paused] {e}")
+            return None
+        except Exception as e:
+            self.log(f"[verify error] {e}")
+            return None
+        return ans if valid_answer(ans) and OPTION_RE.match(ans) else None
+
+    def solve_once(self):
+        o = self.opts
+        allowed = o.get("allowed")
+        keys = {p: (v if p == "ollama" or allowed is None or p in allowed else "") for p, v in o["keys"].items()}
+        race = o["mode"] == MODES[0]
+        strict = o["mode"] == MODES[2]
+        img = self.capture(o["region"])
+
+        cache_key = (
+            hashlib.sha256(img.tobytes()).hexdigest(), img.size, o["model"], PROMPT_VERSION,
+            tuple(sorted(p for p, v in keys.items() if v)),
+        )
+        self._cache_key = cache_key
+        hit = None if strict else self.cache.get(cache_key)
+        if hit:
+            self.q.put(("answer", hit["rec"]["final"]))
+            self.q.put(("status", "Done." + hit["note"] + " · from cache (same screen)"))
+            self.last = {**hit["rec"], "latency": {}, "mode": o["mode"],
+                         "t": time.strftime("%Y-%m-%d %H:%M:%S"), "secs": 0}
+            for name in hit["rec"]["answers"]:
+                self.metrics.add(name, "cache_hit")
+            if o["sound"]:
+                self.sound("ok")
+            return
+
+        usable = self._pick_models(MODELS[o["model"]], keys)
+        if not usable:
+            self.q.put(("answer", "—"))
+            self.q.put(("status", "No model is available right now."))
+            self.log("All models are missing keys, offline, rate limited, or text-only with no vision model/OCR.")
+            if o["sound"]:
+                self.sound("fail")
+            self.running.clear()
+            return
+
+        vision = [t for t in usable if t[2] == "vision"]
+        texts = [t for t in usable if t[2] == "text"]
+        cloud_vision = [t for t in vision if t[0] != "ollama"]
+        deadline = STRICT_DEADLINE if strict else (HARD_DEADLINE if race else ACCURATE_DEADLINE)
+        min_timeout = STRICT_DEADLINE if strict else 0
+
+        # one worker per model + one for transcription, so nothing waits in a queue
+        pool = ThreadPoolExecutor(max_workers=len(usable) + 1)
+        fut_name = {}
+        t_run = time.time()
+
+        def submit(name, fn, *args, **kwargs):
+            f = pool.submit(fn, *args, **kwargs)
+            f.add_done_callback(self._note_limit)
+            fut_name[f] = name
+
+        image_url = to_data_url(img) if cloud_vision else None
+        small_url = to_data_url(img, 1536, 0) if len(vision) > len(cloud_vision) else None
+        for prov, model, _ in vision:
+            data = small_url if prov == "ollama" else image_url
+            submit(f"{prov}/{model}", self._call, prov, keys[prov], model, [{"role": "user", "content": [
+                {"type": "text", "text": VISION_PROMPT},
+                {"type": "image_url", "image_url": {"url": data}},
+            ]}], min_timeout=min_timeout)
+
+        tx_future = None
+        if vision and (texts or not race):
+            def _rank(t):  # both Gemini first: Groq's free tier has few tokens per minute for images
+                if t[0] == "gemini":
+                    return 1 if "3.5" in t[1] else 0
+                return 2 if t[0] == "groq" else 3
+
+            tx_list = sorted(cloud_vision, key=_rank) or vision
+            tx_future = pool.submit(
+                transcribe, keys, tx_list, image_url or small_url, self.cooldown, check=not race, llm=self._call
+            )
+
+        ocr = Once(lambda: self.ocr_reader(img))
+        for prov, model, _ in texts:
+            submit(f"{prov}/{model}", self._solve_text, prov, model, keys[prov], tx_future, ocr, min_timeout)
+
+        def transcript(timeout=0):
+            if tx_future is None:
+                return None
+            try:
+                return tx_future.result(timeout=timeout)
+            except Exception:
+                return None
+
+        answers, winner, note = [], None, ""
+        early_top, doubtful = None, False
+        readers = {f"{p}/{m}" for p, m, _k in vision}
+
+        def text_scale(reading):
+            """Text-only models cannot see the screen: trust them less when the copy may be wrong."""
+            if not any(n in readers for n, _a in answers):
+                return {}
+            if reading is None or is_doubtful(reading) or "[FIGURE]" in reading.text:
+                return {f"{p}/{m}": 0.5 for p, m, _k in texts}
+            return {}
+        pending = set(fut_name.values())
+        raw, lat = {}, {}
+
+        self.q.put(("answer", "…"))
+        self.q.put(("status", "Asking AI..."))
+
+        has_local = any(t[0] == "ollama" for t in usable)
+        limit = deadline if strict or not has_local else 60
+        for fut in iter_done(list(fut_name), limit):
+            if not self.running.is_set():
+                break
+            if fut is None:  # periodic tick
+                elapsed = time.time() - t_run
+                if answers and elapsed > deadline:
+                    break
+                if race or strict or not pending:
+                    continue
+                slow = elapsed > 6.0
+                if tx_future is not None and not tx_future.done() and elapsed < 12.0:
+                    continue  # wait for the checked question text before trusting choice numbers
+                reading = transcript()
+                if is_doubtful(reading):
+                    continue  # shaky copy: hear every model that sees the picture
+                stop = early_stop(answers, parse_options(reading.text if reading else None), pending, slow,
+                                  text_scale(reading), readers)
+                if stop:
+                    early_top = stop[0]
+                    self.log(f"-> {stop[1]}, stopping early!")
+                    break
+                continue
+
+            pending.discard(fut_name[fut])
+            try:
+                name, ans, dt = fut.result()
+            except RateLimited as e:
+                self.log(f"[paused] {e}")
+                continue
+            except Exception as e:
+                self.log(f"[error] {e}")
+                continue
+
+            raw[name] = ans
+            lat[name] = round(dt, 2)
+            if not valid_answer(ans):
+                self.log(f"[skipped] {name} -> {str(ans)[:55]}...")
+                continue
+
+            self.log(f"{name:<34} -> {ans}  ({dt:.2f}s)")
+            answers.append((name, ans))
+            if race:
+                winner = ans
+                break
+
+        pool.shutdown(wait=False, cancel_futures=True)
+        if not self.running.is_set():
+            self.q.put(("answer", "—"))
+            self.q.put(("status", "Stopped."))
+            return
+
+        keys_by_model, top = {}, None
+        if not race and answers:
+            # reading twice can take longer than answering: wait for it, still reacting to Stop
+            wait_until = max(time.time() + 3, t_run + deadline)
+            while tx_future and not tx_future.done() and time.time() < wait_until and self.running.is_set():
+                time.sleep(0.1)
+            reading = transcript()
+            tx_text = reading.text if reading else None
+            doubtful = is_doubtful(reading)
+            scale = text_scale(reading)
+
+            def weight(n):
+                return wt(n) * scale.get(n, 1.0)
+
+            if tx_text:
+                self.log("What the AI read:\n" + tx_text[:1500])
+            opts = parse_options(tx_text)
+            # prefer choice-style votes over free text when they carry at least as much weight
+            keyed, score = tally(answers, opts, scale)
+            choice = [(n, a) for n, a, k in keyed if OPTION_RE.match(a) or (opts and k.isdigit())]
+            chosen = {n for n, _ in choice}
+            other_weight = sum(weight(n) for n, _ in answers if n not in chosen)
+            if choice and sum(weight(n) for n, _ in choice) >= other_weight:
+                keyed, score = tally(choice, opts, scale)
+            fixed = any(resolve_answer(a, opts)[2] for _n, a, _k in keyed)
+
+            def close_vote():
+                two = score.most_common(2)
+                return len(two) == 2 and two[0][1] - two[1][1] < 1.2
+
+            judge = None  # a doubtful copy is not checked by a text model but by looking again
+            if doubtful:
+                free = [t for t in cloud_vision if self.cooldown.get(f"{t[0]}/{t[1]}", 0) <= time.time()]
+                if free:
+                    judge = max(free, key=lambda t: wt(f"{t[0]}/{t[1]}"))[:2]
+                can_verify = judge is not None
+            else:
+                can_verify = bool(keys.get("groq")) and self.cooldown.get(STRONG, 0) <= time.time()
+
+            if opts and tx_text and can_verify and close_vote():
+                self.q.put(("status", "Close vote, verifying each choice..."))
+                vans = self._verify(keys, tx_text, image_url, judge)
+                if vans:
+                    base = "/".join(judge) if judge else STRONG
+                    vname = base + "#verify"
+                    self.log(f"[verify] {base} -> {vans}")
+                    kv = vote_key(vans, opts)
+                    score[kv] += WEIGHTS.get(vname, wt(base))
+                    keyed.append((vname, vans, kv))
+                    raw[vname] = vans
+
+            top = early_top if early_top in score and not close_vote() else score.most_common(1)[0][0]
+            # shaky copy: show the wording of a model that saw the picture
+            by_weight = sorted(
+                keyed, key=lambda x: (doubtful and x[0].split("#")[0] not in readers, -weight(x[0]), -len(x[1]))
+            )
+            winner = next(a for n, a, k in by_weight if k == top)
+            agree = sum(1 for _n, _a, k in keyed if k == top)
+            keys_by_model = {n: k for n, _a, k in tally([(n, a) for n, a in raw.items() if valid_answer(a)], opts)[0]}
+
+            if opts and top.isdigit() and int(top) in opts and not doubtful:
+                winner = f"{top}) {opts[int(top)]}"
+
+            note = f" ({agree}/{len(keyed)} models agree)"
+            if opts and top.isdigit():
+                note += f" · choice #{top} from the top" + (", number corrected" if fixed else "")
+            elif not opts:
+                note += " · no transcript, choice number counted by the models"
+            if doubtful:
+                note += " · ⚠ question hard to read, check it yourself"
+            elif reading and reading.sure:
+                note += " · question read twice"
+            self.log("Votes: " + ", ".join(f"{k}={v:g}" for k, v in score.most_common()))
+        else:
+            agree = 0
+
+        if not self.running.is_set():  # Stop pressed during verification
+            self.q.put(("answer", "—"))
+            self.q.put(("status", "Stopped."))
+            return
+
+        if not winner:
+            self.q.put(("answer", "—"))
+            self.q.put(("status", "No answer (see the log below)."))
+            if o["sound"]:
+                self.sound("fail")
+            return
+
+        rec = {
+            "t": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "secs": round(time.time() - t_run, 2),
+            "mode": o["mode"],
+            "final": winner,
+            "answers": raw,
+            "latency": lat,
+        }
+        if top is not None:
+            rec["final_key"], rec["keys"] = top, keys_by_model
+        self.history.append(rec)
+        self.metrics.save()
+        self.last = rec
+        if not race and agree >= 2 and not doubtful:
+            self.cache.put(cache_key, {"note": note, "rec": rec})
+        self.q.put(("answer", winner))
+        self.q.put(("status", "Done." + note))
+        if o["sound"]:
+            self.sound("ok")

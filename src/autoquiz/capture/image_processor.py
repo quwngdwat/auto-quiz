@@ -1,0 +1,56 @@
+import base64
+import io
+from collections import Counter
+
+from PIL import Image, ImageChops
+
+from autoquiz.core.config import MAX_IMAGE_CHARS
+
+
+def crop_quiz_region(img, pad=28, tol=12):
+    """Trim only the plain margins around the content. Brightness never decides what is content,
+    so grey or coloured text (typical in dark themes) cannot be cut off."""
+    try:
+        rgb = img.convert("RGB")
+        w, h = rgb.size
+        corners = [rgb.getpixel(p) for p in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1))]
+        background, count = Counter(corners).most_common(1)[0]
+        if count < 2:
+            return img
+        r, g, b = ImageChops.difference(rgb, Image.new("RGB", rgb.size, background)).split()
+        differs = ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda p: 255 if p > tol else 0)
+        bbox = differs.getbbox()
+        if bbox:
+            area = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])
+            if 0.01 * w * h < area < 0.92 * w * h:
+                return img.crop((
+                    max(0, bbox[0] - pad),
+                    max(0, bbox[1] - pad),
+                    min(w, bbox[2] + pad),
+                    min(h, bbox[3] + pad),
+                ))
+    except Exception:
+        pass
+    return img
+
+def to_data_url(img, maxw=2000, minw=1400, limit=MAX_IMAGE_CHARS):
+    """Image -> data: URL. PNG keeps every pixel (JPEG smears small and coloured text);
+    only an image too big for the APIs falls back to JPEG."""
+    if minw and img.width < minw:
+        k = min(minw / img.width, 3)
+        img = img.resize((int(img.width * k), int(img.height * k)), Image.LANCZOS)
+    if img.width > maxw:
+        img = img.resize((maxw, int(img.height * maxw / img.width)), Image.LANCZOS)
+    img = img.convert("RGB")
+
+    def encode(fmt, **options):
+        buf = io.BytesIO()
+        img.save(buf, format=fmt, **options)
+        return f"data:image/{fmt.lower()};base64,{base64.b64encode(buf.getvalue()).decode()}"
+
+    url = encode("PNG")
+    while len(url) > limit and img.width > 200:
+        url = encode("JPEG", quality=92, subsampling=0)  # subsampling=0: coloured edges stay sharp
+        if len(url) > limit:
+            img = img.resize((int(img.width * 0.85), int(img.height * 0.85)), Image.LANCZOS)
+    return url

@@ -1,0 +1,44 @@
+# Architecture
+
+```
+ui  ->  engine  ->  providers
+         |   \->  capture
+         v
+       storage          core is used by every layer
+```
+
+| Package | Responsibility |
+| --- | --- |
+| `core` | constants, exceptions, redaction, sounds |
+| `capture` | screenshot, crop/encode, local OCR |
+| `providers` | one `AIProvider` per service, retry, concurrency limit, cancel |
+| `engine` | `Solver` pipeline, parsing, math normalisation, voting, transcription, evaluation |
+| `storage` | config, secrets, history, cache, request counters |
+| `ui` | Tkinter only; talks to `Solver` through a queue of `(kind, value)` events |
+
+Rules: the UI never requests an answer from a provider directly (it only pings and warms them up, with no
+content); storage imports nothing from the UI or engine; voting compares model *names* and holds no protocol code.
+
+## Adding a provider
+
+1. Subclass `AIProvider` (or `ChatProvider` for an OpenAI-style API) in `providers/`.
+2. `register("name", instance)` in `providers/registry.py`.
+3. Add its URL and key names to `PROVIDERS`, its models to `MODELS`, and for a cloud service its id to
+   `CLOUD_PROVIDERS` (this is what puts it behind consent) in `core/config.py`.
+
+`generate(GenerateRequest) -> GenerateResult` raises `RateLimited` (cool down), `Cancelled` (user stopped)
+or `RuntimeError` (this attempt failed). `health_check(key)` must send no question content.
+
+## Reliability
+
+- At most 8 HTTP requests at once; connection errors and 500/502/503/504 are retried twice with
+  exponential backoff and jitter. Timeouts, 401, 404 and 429 are not retried.
+- Stop cancels queued requests and backoff waits. A request already on the wire finishes in the background
+  and its result is discarded.
+- Cache: memory only, 10 minutes, 50 entries; keyed by image hash, size, model choice, prompt version and
+  allowed providers. Grading an answer "wrong" removes it.
+
+## Known debt
+
+`engine/pipeline.py:solve_once` is still one long function, moved almost unchanged to keep behaviour.
+Weights and model lists are module-level constants. `ui` has no automated tests.

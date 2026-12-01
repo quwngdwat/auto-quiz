@@ -1,0 +1,28 @@
+name: Release
+on:
+  push:
+    tags: ["v*.*.*"]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: python -m pip install -e ".[dev,ocr]" pyinstaller
+      - run: pytest
+      - name: Check the tag matches the package version
+        shell: pwsh
+        run: |
+          $v = python -c "import autoquiz; print(autoquiz.__version__)"
+          if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "tag $env:GITHUB_REF_NAME != version $v" }
+          "VERSION=$v" >> $env:GITHUB_ENV
+      - run: pyinstaller --noconfirm --windowed --name AutoSolve --paths src --collect-submodules keyring.backends run.py
+      - run: choco install innosetup -y --no-progress
+      - run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=$env:VERSION packaging\installer.iss'
+        shell: pwsh
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/AutoSolve-Setup-*.exe

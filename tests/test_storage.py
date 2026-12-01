@@ -1,0 +1,119 @@
+import json
+import time
+
+from autoquiz.storage.cache import TTLCache
+from autoquiz.storage.config_store import load_cfg, save_cfg
+from autoquiz.storage.history_store import TIME_FORMAT, HistoryStore
+from autoquiz.storage.metrics import Metrics
+from autoquiz.storage.secrets import SecretStore
+
+
+class Vault:
+    def __init__(self, broken=False):
+        self.data, self.broken = {}, broken
+
+    def get_password(self, service, name):
+        return self.data.get((service, name))
+
+    def set_password(self, service, name, value):
+        if self.broken:
+            raise OSError("locked")
+        self.data[service, name] = value
+
+    def delete_password(self, service, name):
+        del self.data[service, name]
+
+
+def test_config_roundtrip_and_damage(tmp_path):
+    path = str(tmp_path / "c.json")
+    assert load_cfg(path) == {}
+    save_cfg({"a": 1}, path)
+    assert load_cfg(path) == {"a": 1}
+    for bad in ("{", "[1]"):
+        (tmp_path / "c.json").write_text(bad)
+        assert load_cfg(path) == {}
+
+
+def test_keys_move_out_of_the_config():
+    cfg, vault = {"api_key": "secret-1"}, Vault()
+    store = SecretStore(cfg, vault)
+    assert store.secure and store.migrate(["api_key", "gemini_key"]) == 1
+    assert cfg == {} and store.get("api_key") == "secret-1"
+    assert store.set("api_key", "") and store.get("api_key") == ""
+    assert store.set("api_key", "")  # removing twice is fine
+
+
+def test_a_key_is_never_lost_when_the_vault_fails():
+    cfg = {"api_key": "secret-1"}
+    store = SecretStore(cfg, Vault(broken=True))
+    assert store.migrate(["api_key"]) == 0 and cfg["api_key"] == "secret-1"
+
+
+def test_without_a_vault(monkeypatch):
+    cfg = {}
+    store = SecretStore(cfg)
+    assert not store.secure and store.migrate(["k"]) == 0
+    assert store.set("k", " v ") is False and cfg == {"k": "v"}
+    store.set("k", "")
+    monkeypatch.setenv("SOME_KEY", "from-env")
+    assert store.get("k", "SOME_KEY") == "from-env"
+
+
+def row(days_ago):
+    return {"t": time.strftime(TIME_FORMAT, time.localtime(time.time() - days_ago * 86400)), "d": days_ago}
+
+
+def test_history_retention_disable_and_clear(tmp_path):
+    store = HistoryStore(str(tmp_path / "h.jsonl"), retention_days=30)
+    for days in (100, 1):
+        store.append(row(days))
+    assert store.purge_expired() == 1 and [r["d"] for r in store.read()] == [1]
+    assert store.purge_expired() == 0
+    store.retention_days = 0
+    assert store.purge_expired() == 0
+    store.enabled = False
+    store.append(row(0))
+    assert len(store.read()) == 1
+    store.clear()
+    store.clear()
+    assert store.read() == []
+
+
+def test_history_write_failure_is_not_fatal(tmp_path):
+    HistoryStore(str(tmp_path / "no" / "dir" / "h")).append({})
+
+
+def test_cache_ttl_size_and_invalidation(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    cache = TTLCache(ttl=10, max_entries=2)
+    cache.put("a", 1)
+    cache.put("b", 2)
+    assert cache.get("a") == 1
+    cache.put("c", 3)  # "b" is the least recently used
+    assert cache.get("b") is None and len(cache) == 2
+    cache.invalidate("a")
+    assert cache.get("a") is None
+    now[0] = 11
+    assert cache.get("c") is None
+    cache.put("d", 4)
+    cache.clear()
+    assert len(cache) == 0
+
+
+def test_metrics(tmp_path):
+    path = str(tmp_path / "m.json")
+    metrics = Metrics(path)
+    assert "No requests" in metrics.report()
+    metrics.add("p/m", "ok")
+    metrics.add("p/m", "seconds", 2.0)
+    metrics.add("p/m", "retry")
+    metrics.save()
+    again = Metrics(path)
+    assert again.data["p/m"]["seconds"] == 2.0
+    assert "0.5000" in again.report({"p/m": 0.5})
+    assert set(json.loads(open(path).read())["p/m"]) == {"ok", "seconds", "retry"}
+    again.clear()
+    again.clear()
+    assert Metrics(path).data == {}
+    Metrics(str(tmp_path / "no" / "dir")).save()

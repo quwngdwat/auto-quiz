@@ -8,3 +8,5 @@ pillow>=10.0.0      # Image processing, cropping & UI preview
 # Requires Tesseract-OCR binary installed separately:
 # https://github.com/tesseract-ocr/tesseract
 pytesseract>=0.3.10
+
+keyring>=24           # API keys in Windows Credential Manager
