@@ -3,17 +3,19 @@ import json
 import os
 import threading
 
-METRICS_FILE = "quiz_metrics.json"
+from autoquiz.core.config import METRICS_FILE, data_path
+
 FIELDS = ("ok", "fail", "timeout", "retry", "cache_hit", "seconds")
 
 
 class Metrics:
-    def __init__(self, path: str = METRICS_FILE):
-        self.path = path
+    def __init__(self, path: str | None = None):
+        self._default_path = path is None
+        self.path = path if path is not None else data_path(METRICS_FILE)
         self._lock = threading.Lock()
         self.data: dict[str, dict[str, float]] = {}
         try:
-            with open(path, encoding="utf-8") as f:
+            with open(self.path, encoding="utf-8") as f:
                 loaded = json.load(f)
             self.data = {k: dict(v) for k, v in loaded.items()}
         except (OSError, ValueError, AttributeError, TypeError):
@@ -27,6 +29,8 @@ class Metrics:
     def save(self) -> None:
         with self._lock:
             try:
+                if self._default_path:
+                    os.makedirs(os.path.dirname(self.path), exist_ok=True)
                 with open(self.path + ".tmp", "w", encoding="utf-8") as f:
                     json.dump(self.data, f)
                 os.replace(self.path + ".tmp", self.path)

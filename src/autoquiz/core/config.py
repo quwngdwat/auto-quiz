@@ -1,6 +1,20 @@
+import os
+
 CONFIG_FILE = "quiz_config.json"
 
 HISTORY_FILE = "quiz_history.jsonl"
+
+METRICS_FILE = "quiz_metrics.json"
+
+
+def data_dir() -> str:
+    """Persistent per-user directory for config, history, and metrics."""
+    base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    return os.path.join(base, "AutoSolve")
+
+
+def data_path(filename: str) -> str:
+    return os.path.join(data_dir(), filename)
 
 EARLY_STOP_AGREE = 3
 
@@ -40,7 +54,7 @@ PROVIDERS = {
     "ollama": {
         "label": "Ollama (Local AI)",
         "url": "http://127.0.0.1:11434/v1/chat/completions",
-        "cfg": "ollama_key",
+        "cfg": "",
         "env": "",
         "hint": "Runs on your machine, no key needed",
     },

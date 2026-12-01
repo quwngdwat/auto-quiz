@@ -26,14 +26,18 @@ class SecretStore:
     def secure(self) -> bool:
         return self.backend is not None
 
-    def get(self, name: str, env: str = "") -> str:
+    def get_saved(self, name: str) -> str:
+        """Return only a key explicitly saved in the store/config, never from env vars."""
         value = ""
         if self.backend is not None:
             try:
                 value = self.backend.get_password(SERVICE, name) or ""
             except Exception:
                 value = ""
-        return (value or self.cfg.get(name) or (os.environ.get(env, "") if env else "")).strip()
+        return (value or self.cfg.get(name) or "").strip()
+
+    def get(self, name: str, env: str = "") -> str:
+        return (self.get_saved(name) or (os.environ.get(env, "") if env else "")).strip()
 
     def set(self, name: str, value: str) -> bool:
         """-> True when stored securely (or removed). The caller saves cfg afterwards."""

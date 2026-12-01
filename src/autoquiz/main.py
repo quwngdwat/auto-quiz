@@ -1,13 +1,35 @@
 import os
-import sys
+import shutil
+
+from autoquiz.core.config import CONFIG_FILE, HISTORY_FILE, METRICS_FILE, data_dir
 
 
-def use_data_dir() -> None:
-    """A packaged build cannot write next to its program files: keep user data in %APPDATA%."""
-    if getattr(sys, "frozen", False):
-        path = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "AutoSolve")
-        os.makedirs(path, exist_ok=True)
-        os.chdir(path)
+def migrate_legacy_files(source_dir: str | None = None, target_dir: str | None = None) -> list[str]:
+    """One-time move of config/history/metrics from an old working directory to data_dir."""
+    src_dir = os.path.abspath(source_dir or os.getcwd())
+    dst_dir = os.path.abspath(target_dir or data_dir())
+    os.makedirs(dst_dir, exist_ok=True)
+    if src_dir == dst_dir:
+        return []
+    moved = []
+    for name in (CONFIG_FILE, HISTORY_FILE, METRICS_FILE):
+        src = os.path.join(src_dir, name)
+        dst = os.path.join(dst_dir, name)
+        if os.path.isfile(src) and not os.path.exists(dst):
+            try:
+                shutil.move(src, dst)
+                moved.append(name)
+            except OSError:
+                pass
+    return moved
+
+
+def use_data_dir() -> str:
+    """Keep user data in %APPDATA%\\AutoSolve regardless of the working directory."""
+    path = data_dir()
+    migrate_legacy_files(os.getcwd(), path)
+    os.chdir(path)
+    return path
 
 
 def main() -> None:

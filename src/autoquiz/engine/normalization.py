@@ -4,7 +4,6 @@ from difflib import SequenceMatcher
 from autoquiz.core.config import LETTER_TO_NUM
 from autoquiz.engine.mathtext import (
     _read_arg,
-    clean_display_text,
     join_math_lines,
     loose_key,
     math_key,
@@ -50,7 +49,7 @@ FINAL_RE = re.compile(
     re.I,
 )
 
-OPTION_RE = re.compile(r"^(?:Option\s*)?[1-6](?:\)|$)")
+OPTION_RE = re.compile(r"^(?:Option\s*[1-6]|[1-6]\))")
 
 ANS_SPLIT = re.compile(r"^(?:Option\s*)?([1-6])(?:\)\s*(.*))?$", re.S)
 
@@ -60,7 +59,7 @@ def is_refusal(text):
     return bool(REFUSAL.match((text or "").strip()))
 
 def valid_answer(ans):
-    return bool(ans) and not is_refusal(clean_display_text(ans))
+    return bool(ans) and not is_refusal((ans or "").strip())
 
 def match_head(line):
     """HEAD_RE match, unless the line is really a formula ("a - b", "e - 1", "(a)^2")."""
@@ -69,6 +68,8 @@ def match_head(line):
         return m
     sep, rest = m.group(3).strip(), m.group(4)
     if sep == "-" and not (rest[:1].isupper() and rest[1:2].isalpha()):
+        return None
+    if sep == "." and m.group(2).isalpha() and rest[:1].islower():
         return None
     after = line[m.end(3):m.end(3) + 1]
     if "(" in m.group(1) and sep == ")" and after and after in "^_+-*/=<>·×÷(":
@@ -106,7 +107,7 @@ def parse_answer(text):
         i, stated = finals[-1]
         stated = strip_markdown(stated) or (lines[i + 1] if i + 1 < len(lines) else "")
         return parse_answer(stated) if stated else None
-    first = clean_display_text(lines[0])
+    first = lines[0].strip()
     if len(lines) > 1 and re.search(r"(?i:answer|result|đáp án|kết quả|\bis|\blà)\s*:$", first):
         first = lines[1]  # "The result is:" followed by the formula
     if is_refusal(first):
@@ -114,6 +115,8 @@ def parse_answer(text):
 
     def numbered(m):
         idx = m.group(2).upper()
+        if idx.isdigit() and not (m.group(3) or "").strip():
+            return idx
         idx = LETTER_TO_NUM.get(idx, idx)
         rest = (m.group(4) or "").strip()
         return f"{idx}) {rest}" if rest else f"Option {idx}"
@@ -171,7 +174,7 @@ def parse_options(transcript):
         m = OPT_LINE.match(strip_markdown(line))
         if not m:
             continue
-        n, text = int(m.group(1)), clean_display_text(m.group(3))
+        n, text = int(m.group(1)), m.group(3).strip()
         if n == 1:
             close()
             cur, sep = {1: text}, m.group(2)
@@ -228,9 +231,17 @@ def resolve_answer(ans, opts):
         return None, ans, False
     idx = int(m.group(1))
     content = (m.group(2) or "").strip()
+    explicit = (ans or "").lstrip().startswith("Option") or ")" in (ans or "")[:6]
     if not opts:
+        if not explicit:
+            return None, ans, False
         return idx, content, False
     if not content:
+        if not explicit and idx not in opts:
+            hits = matching(ans)
+            if len(hits) == 1:
+                return hits[0], opts[hits[0]], False
+            return None, ans, False
         return idx, opts.get(idx, ""), False
     exact = matching(content)
     if exact:

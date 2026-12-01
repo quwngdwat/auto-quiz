@@ -4,14 +4,15 @@ import threading
 import time
 from typing import Any
 
-from autoquiz.core.config import HISTORY_FILE
+from autoquiz.core.config import HISTORY_FILE, data_path
 
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
 class HistoryStore:
-    def __init__(self, path: str = HISTORY_FILE, enabled: bool = True, retention_days: int = 0):
-        self.path = path
+    def __init__(self, path: str | None = None, enabled: bool = True, retention_days: int = 0):
+        self._default_path = path is None
+        self.path = path if path is not None else data_path(HISTORY_FILE)
         self.enabled = enabled
         self.retention_days = retention_days  # 0 = keep until deleted
         self._lock = threading.Lock()
@@ -20,6 +21,8 @@ class HistoryStore:
         if not self.enabled:
             return
         try:
+            if self._default_path:
+                os.makedirs(os.path.dirname(self.path), exist_ok=True)
             with self._lock, open(self.path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
         except OSError:

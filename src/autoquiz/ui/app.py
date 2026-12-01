@@ -139,8 +139,10 @@ class App:
 
     def mark(self, ok):
         final = (self.solver.last or {}).get("final", "")
-        if not self.solver.mark(ok):
+        if not final:
             self.log("No result to grade yet.")
+            return
+        if not self.solver.mark(ok):
             return
         self.log(f"Recorded: {'CORRECT' if ok else 'WRONG'} for '{final[:40]}'")
 
@@ -394,7 +396,7 @@ class App:
                 self.keys_body, text=f"{info['label']}  ({info['hint']})", bg=CARD, fg=MUTED,
                 font=F(8, italic=True), anchor="w",
             ).pack(fill="x", padx=10)
-            var = tk.StringVar(value=self.get_key(pr))
+            var = tk.StringVar(value=self.secrets.get_saved(info["cfg"]))
             self.key_vars[pr] = var
             tk.Entry(
                 self.keys_body, textvariable=var, show="•", bg=CARD2, fg=TEXT,
@@ -516,10 +518,12 @@ class App:
             pass
 
     def set_answer(self, val):
-        m = re.match(r"^\s*(?:Option\s*)?([1-6])(?:\)\s*(.*))?$", val or "", re.S)
+        m = re.match(r"^\s*(?:Option\s*([1-6])|([1-6])\)\s*(.*))$", val or "", re.S)
         if m:
-            self.ans_num.config(text=m.group(1), bg=BRICK)
-            self.ans_lbl.config(text=(m.group(2) or "").strip() or "(pick by position)", fg=ORANGE)
+            num = m.group(1) or m.group(2)
+            body = (m.group(3) or "").strip() if m.group(2) else ""
+            self.ans_num.config(text=num, bg=BRICK)
+            self.ans_lbl.config(text=body or "(pick by position)", fg=ORANGE)
             self._flash(0)
         else:
             self.ans_num.config(text="·", bg=BORDER)

@@ -145,11 +145,15 @@ class ChatProvider(AIProvider):
         if request.cancelled and request.cancelled():
             raise Cancelled(f"{name}: stopped")
 
+    def _semaphore(self) -> threading.BoundedSemaphore:
+        return _SLOTS
+
     def _post(self, request: GenerateRequest, name: str, body: dict[str, Any]) -> Any:
         """One logical request: bounded concurrency, cancel, retry with exponential backoff and jitter."""
         attempt = 0
+        slots = self._semaphore()
         while True:
-            while not _SLOTS.acquire(timeout=0.1):
+            while not slots.acquire(timeout=0.1):
                 self._check_cancel(request, name)
             try:
                 self._check_cancel(request, name)
@@ -164,7 +168,7 @@ class ChatProvider(AIProvider):
             except requests.exceptions.ConnectionError:
                 response = None
             finally:
-                _SLOTS.release()
+                slots.release()
             retryable = response is None or response.status_code in TRANSIENT
             if not retryable or attempt >= self.max_retries:
                 if response is None:
