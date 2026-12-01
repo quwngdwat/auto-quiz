@@ -41,9 +41,6 @@ TEXT_PROMPT_HEAD = (
     "Do not explain."
 )
 
-def text_prompt(question_text=""):
-    return TEXT_PROMPT_HEAD
-
 TRANSCRIBE_PROMPT = (
     "Transcribe EXACTLY the whole question on the screen as text, in its original language: "
     "the question, everything inside tables/figures/charts (one table row per line, columns separated by ' | ', "

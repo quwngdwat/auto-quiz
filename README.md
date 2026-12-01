@@ -109,11 +109,7 @@ py -m pip install -r requirements.txt
 <details>
 <summary><strong>Installed packages</strong></summary>
 
-- `mss>=9.0.0` — Fast screen and region capture
-- `requests>=2.31.0` — HTTP client for cloud APIs and Ollama
-- `keyboard>=0.13.5` — Global hotkey listener
-- `pillow>=10.0.0` — Image processing, auto-cropping, and previews
-- `pytesseract>=0.3.10` — Python wrapper for Tesseract-OCR
+- `mss`, `requests`, `keyboard`, `pillow`, `keyring` (plus optional `pytesseract` via `.[ocr]`; see [`pyproject.toml`](pyproject.toml)).
 
 </details>
 
@@ -177,9 +173,9 @@ Add keys via **Settings -> API KEYS -> Save keys** (stored in Windows Credential
 | `api_key`, `gemini_key`, `openrouter_key`, `cohere_key` | Only used when no system credential store is available (plain text) |
 | `consent` | Cloud providers allowed to receive data |
 | `history_enabled`, `history_days` | History on/off and retention (`0` = forever) |
-| `hotkey` | Global capture/stop hotkey (default `` "`" ``) |
+| `hotkey` | Global capture/stop hotkey (default `"f9"`) |
 | `capture_mode` | `"Full screen"` or `"Custom region"` |
-| `region` | Saved `[left, top, width, height]` or dict for custom region |
+| `region` | Saved `[x1, y1, x2, y2]` as `0..1` fractions of the primary screen |
 | `ollama_model` | Optional pinned Ollama model (e.g. `"llava:latest"`) |
 | `ui_settings_open`, `ui_log_open` | Persisted collapse state for Settings and Log panels |
 
@@ -202,6 +198,8 @@ Click **Model stats** in the UI to inspect live performance from `quiz_history.j
 Once a model reaches **8+** graded questions, its base voting weight scales automatically:
 
 $$\text{multiplier} = \text{clamp}\left(0.4 + 1.2 \times \frac{\text{good} + 1}{\text{total} + 2},\; 0.5,\; 1.6\right)$$
+
+> Grading is binary (**Correct** / **Wrong**): when marked **Wrong**, models that voted for the wrong answer are penalized, while disagreeing models are not credited because the true answer is not recorded.
 
 </details>
 
@@ -227,7 +225,7 @@ The tests use fake providers: no API keys or network.
 ## Local Files & Privacy
 
 - API keys: system credential store (`keyring`). Without one they are saved as plain text and the app warns.
-- `quiz_config.json`, `quiz_history.jsonl`, `quiz_metrics.json` stay on your computer and are git-ignored. History is not encrypted.
+- `quiz_config.json`, `quiz_history.jsonl`, `quiz_metrics.json` are stored in `%APPDATA%\AutoSolve` (never committed to Git). Legacy files in the current directory are migrated once on startup. History is not encrypted.
 - Screenshots are not written to disk. Only providers you allowed receive them.
 - For offline use, untick every cloud provider and use a local Ollama model.
 

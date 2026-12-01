@@ -40,9 +40,3 @@ def pick_fonts(root):
         ("mono", ("Cascadia Code", "JetBrains Mono", "Fira Code", "Consolas", "Courier New")),
     ):
         FONTS[key] = next((c for c in cands if c in have), FONTS[key])
-
-def mix_color(c1, c2, t):
-    """Blend two #rrggbb colors: t=0 -> c1, t=1 -> c2."""
-    a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
-    b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
-    return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(a, b, strict=True))

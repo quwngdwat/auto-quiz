@@ -31,14 +31,12 @@ or `RuntimeError` (this attempt failed). `health_check(key)` must send no questi
 
 ## Reliability
 
-- At most 8 HTTP requests at once; connection errors and 500/502/503/504 are retried twice with
-  exponential backoff and jitter. Timeouts, 401, 404 and 429 are not retried.
+- At most 8 concurrent cloud HTTP requests; local Ollama uses a separate 2-slot limit so a stalled local model cannot block cloud APIs. Connection errors and 500/502/503/504 are retried twice with exponential backoff and jitter. Timeouts, 401, 404 and 429 are not retried.
 - Stop cancels queued requests and backoff waits. A request already on the wire finishes in the background
   and its result is discarded.
 - Cache: memory only, 10 minutes, 50 entries; keyed by image hash, size, model choice, prompt version and
-  allowed providers. Grading an answer "wrong" removes it.
+  allowed providers. Grading an answer "wrong" removes it. Auto loop also skips identical consecutive captures.
 
 ## Known debt
 
-`engine/pipeline.py:solve_once` is still one long function, moved almost unchanged to keep behaviour.
-Weights and model lists are module-level constants. `ui` has no automated tests.
+Weights and model lists are module-level constants. UI layout/rendering still runs manually on Windows; unit tests cover consent, key storage, answer formatting, and grading callbacks using fakes.

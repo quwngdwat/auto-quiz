@@ -67,11 +67,6 @@ _SIGNIFICANT = re.compile(
 
 _TITLE_WORD = re.compile(r"(?<![\\\w])[A-Za-zÀ-ÖØ-öø-ɏḀ-ỿ]{2,}(?!\w)")
 
-def clean_display_text(s):
-    """Keep LaTeX/Unicode characters, only light cleanup."""
-    s = (s or "").strip()
-    return s
-
 def strip_markdown(line):
     """Remove bold/italic/code wrappers without eating real symbols (A*, *p, x**2)."""
     line = (line or "").strip()
@@ -258,7 +253,7 @@ def _squash(s):
 
 def norm_text(s):
     """Case-sensitive comparison form (Σ≠σ, O(n)≠o(n))."""
-    return _squash(math_key(strip_markdown(clean_display_text(s))))
+    return _squash(math_key(strip_markdown((s or "").strip())))
 
 def signature(s):
     k = math_key(strip_markdown(s or "")).rstrip(".;")
@@ -268,7 +263,7 @@ def signature(s):
 
 def loose_key(s):
     """norm_text that also ignores letter case where case cannot change the meaning."""
-    spaced = math_key(strip_markdown(clean_display_text(s)))
+    spaced = math_key(strip_markdown((s or "").strip()))
     if signature(s):
         spaced = _TITLE_WORD.sub(lambda m: m.group().lower() if m.group().istitle() else m.group(), spaced)
     else:
