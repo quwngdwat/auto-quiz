@@ -1,6 +1,7 @@
 """The solving flow. Knows nothing about tkinter or any particular provider's protocol."""
 import hashlib
 import queue
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -22,7 +23,7 @@ from autoquiz.core.config import (
 from autoquiz.core.exceptions import Cancelled, RateLimited
 from autoquiz.core.logger import redact
 from autoquiz.engine.normalization import OPTION_RE, parse_options, resolve_answer, valid_answer, vote_key
-from autoquiz.engine.prompts import TEXT_PROMPT_HEAD, TRANSCRIBE_PROMPT, VISION_PROMPT, text_prompt
+from autoquiz.engine.prompts import TEXT_PROMPT_HEAD, TRANSCRIBE_PROMPT, VISION_PROMPT
 from autoquiz.engine.stats import load_dynamic_weights
 from autoquiz.engine.transcription import is_doubtful, transcribe
 from autoquiz.engine.voting import early_stop, tally, wt
@@ -81,6 +82,7 @@ class Solver:
         self.opts: dict = {}
         self.last = None
         self._cache_key = None
+        self._loop_key = None
         self._ol_names: list[str] = []
         self._secrets: tuple[str, ...] = ()
 
@@ -109,9 +111,10 @@ class Solver:
 
     def run(self, loop=False, delay=1.5):
         """Worker thread body."""
+        self._loop_key = None
         try:
             while self.running.is_set():
-                self.solve_once()
+                self.solve_once(skip_if_unchanged=loop)
                 if not loop:
                     break
                 end = time.time() + delay
@@ -125,12 +128,17 @@ class Solver:
             self.q.put(("done", None))
 
     def mark(self, ok):
-        """The user graded the last result. -> False when there is nothing to grade."""
+        """The user graded the last result. -> False when nothing to grade or history is disabled."""
         if not self.last:
             return False
+        if not ok:
+            if self._cache_key:
+                self.cache.invalidate(self._cache_key)
+            self._loop_key = None
+        if not self.history.enabled:
+            self.log("History is disabled; grade was not saved.")
+            return False
         self.history.append({**self.last, "correct": bool(ok), "labeled_at": time.strftime("%Y-%m-%d %H:%M:%S")})
-        if not ok and self._cache_key:
-            self.cache.invalidate(self._cache_key)
         load_dynamic_weights(self.history.read())
         self.last = None
         return True
@@ -161,7 +169,7 @@ class Solver:
         if not self.running.is_set():
             raise RuntimeError(f"{prov}/{model}: stopped")
         return self._call(
-            prov, key, model, [{"role": "user", "content": f"{text_prompt(text)}\n\n{text}"}],
+            prov, key, model, [{"role": "user", "content": f"{TEXT_PROMPT_HEAD}\n\n{text}"}],
             min_timeout=min_timeout,
         )
 
@@ -220,7 +228,7 @@ class Solver:
             ]
         else:
             prov, model = "groq", STRONG.split("/", 1)[1]
-            content = text_prompt(tx_text) + ask + "\n\n" + tx_text
+            content = TEXT_PROMPT_HEAD + ask + "\n\n" + tx_text
         try:
             _n, ans, _dt = self._call(prov, keys[prov], model, [{"role": "user", "content": content}])
         except RateLimited as e:
@@ -230,53 +238,23 @@ class Solver:
         except Exception as e:
             self.log(f"[verify error] {e}")
             return None
-        return ans if valid_answer(ans) and OPTION_RE.match(ans) else None
+        return ans if valid_answer(ans) and (OPTION_RE.match(ans) or re.fullmatch(r"[1-6]", ans)) else None
 
-    def solve_once(self):
-        o = self.opts
-        allowed = o.get("allowed")
-        keys = {p: (v if p == "ollama" or allowed is None or p in allowed else "") for p, v in o["keys"].items()}
-        race = o["mode"] == MODES[0]
-        strict = o["mode"] == MODES[2]
-        img = self.capture(o["region"])
+    @staticmethod
+    def _text_scale(reading, answers, readers, texts):
+        """Text-only models cannot see the screen: trust them less when the copy may be wrong."""
+        if not any(n in readers for n, _a in answers):
+            return {}
+        if reading is None or is_doubtful(reading) or "[FIGURE]" in reading.text:
+            return {f"{p}/{m}": 0.5 for p, m, _k in texts}
+        return {}
 
-        cache_key = (
-            hashlib.sha256(img.tobytes()).hexdigest(), img.size, o["model"], PROMPT_VERSION,
-            tuple(sorted(p for p, v in keys.items() if v)),
-        )
-        self._cache_key = cache_key
-        hit = None if strict else self.cache.get(cache_key)
-        if hit:
-            self.q.put(("answer", hit["rec"]["final"]))
-            self.q.put(("status", "Done." + hit["note"] + " · from cache (same screen)"))
-            self.last = {**hit["rec"], "latency": {}, "mode": o["mode"],
-                         "t": time.strftime("%Y-%m-%d %H:%M:%S"), "secs": 0}
-            for name in hit["rec"]["answers"]:
-                self.metrics.add(name, "cache_hit")
-            if o["sound"]:
-                self.sound("ok")
-            return
-
-        usable = self._pick_models(MODELS[o["model"]], keys)
-        if not usable:
-            self.q.put(("answer", "—"))
-            self.q.put(("status", "No model is available right now."))
-            self.log("All models are missing keys, offline, rate limited, or text-only with no vision model/OCR.")
-            if o["sound"]:
-                self.sound("fail")
-            self.running.clear()
-            return
-
+    def _submit_requests(self, pool, usable, img, keys, race, min_timeout):
         vision = [t for t in usable if t[2] == "vision"]
         texts = [t for t in usable if t[2] == "text"]
         cloud_vision = [t for t in vision if t[0] != "ollama"]
-        deadline = STRICT_DEADLINE if strict else (HARD_DEADLINE if race else ACCURATE_DEADLINE)
-        min_timeout = STRICT_DEADLINE if strict else 0
-
-        # one worker per model + one for transcription, so nothing waits in a queue
-        pool = ThreadPoolExecutor(max_workers=len(usable) + 1)
+        readers = {f"{p}/{m}" for p, m, _k in vision}
         fut_name = {}
-        t_run = time.time()
 
         def submit(name, fn, *args, **kwargs):
             f = pool.submit(fn, *args, **kwargs)
@@ -308,32 +286,12 @@ class Solver:
         for prov, model, _ in texts:
             submit(f"{prov}/{model}", self._solve_text, prov, model, keys[prov], tx_future, ocr, min_timeout)
 
-        def transcript(timeout=0):
-            if tx_future is None:
-                return None
-            try:
-                return tx_future.result(timeout=timeout)
-            except Exception:
-                return None
+        return fut_name, tx_future, image_url, readers, texts, cloud_vision
 
-        answers, winner, note = [], None, ""
-        early_top, doubtful = None, False
-        readers = {f"{p}/{m}" for p, m, _k in vision}
-
-        def text_scale(reading):
-            """Text-only models cannot see the screen: trust them less when the copy may be wrong."""
-            if not any(n in readers for n, _a in answers):
-                return {}
-            if reading is None or is_doubtful(reading) or "[FIGURE]" in reading.text:
-                return {f"{p}/{m}": 0.5 for p, m, _k in texts}
-            return {}
+    def _collect_answers(self, fut_name, tx_future, readers, texts, race, strict, deadline, has_local, t_run):
+        answers, winner, early_top = [], None, None
         pending = set(fut_name.values())
         raw, lat = {}, {}
-
-        self.q.put(("answer", "…"))
-        self.q.put(("status", "Asking AI..."))
-
-        has_local = any(t[0] == "ollama" for t in usable)
         limit = deadline if strict or not has_local else 60
         for fut in iter_done(list(fut_name), limit):
             if not self.running.is_set():
@@ -347,11 +305,16 @@ class Solver:
                 slow = elapsed > 6.0
                 if tx_future is not None and not tx_future.done() and elapsed < 12.0:
                     continue  # wait for the checked question text before trusting choice numbers
-                reading = transcript()
+                try:
+                    reading = tx_future.result(timeout=0) if tx_future is not None else None
+                except Exception:
+                    reading = None
                 if is_doubtful(reading):
                     continue  # shaky copy: hear every model that sees the picture
-                stop = early_stop(answers, parse_options(reading.text if reading else None), pending, slow,
-                                  text_scale(reading), readers)
+                stop = early_stop(
+                    answers, parse_options(reading.text if reading else None), pending, slow,
+                    self._text_scale(reading, answers, readers, texts), readers,
+                )
                 if stop:
                     early_top = stop[0]
                     self.log(f"-> {stop[1]}, stopping early!")
@@ -379,88 +342,164 @@ class Solver:
             if race:
                 winner = ans
                 break
+        return answers, raw, lat, early_top, winner
 
+    def _decide_winner(self, answers, raw, reading, keys, readers, texts, cloud_vision, image_url, early_top):
+        tx_text = reading.text if reading else None
+        doubtful = is_doubtful(reading)
+        scale = self._text_scale(reading, answers, readers, texts)
+
+        def weight(n):
+            return wt(n) * scale.get(n, 1.0)
+
+        if tx_text:
+            self.log("What the AI read:\n" + tx_text[:1500])
+        opts = parse_options(tx_text)
+        # prefer choice-style votes over free text when they carry at least as much weight
+        keyed, score = tally(answers, opts, scale)
+        choice = [(n, a) for n, a, k in keyed if OPTION_RE.match(a) or (opts and k.isdigit())]
+        chosen = {n for n, _ in choice}
+        other_weight = sum(weight(n) for n, _ in answers if n not in chosen)
+        if choice and sum(weight(n) for n, _ in choice) >= other_weight:
+            keyed, score = tally(choice, opts, scale)
+        fixed = any(resolve_answer(a, opts)[2] for _n, a, _k in keyed)
+
+        def close_vote():
+            two = score.most_common(2)
+            return len(two) == 2 and two[0][1] - two[1][1] < 1.2
+
+        judge = None  # a doubtful copy is not checked by a text model but by looking again
+        if doubtful:
+            free = [t for t in cloud_vision if self.cooldown.get(f"{t[0]}/{t[1]}", 0) <= time.time()]
+            if free:
+                judge = max(free, key=lambda t: wt(f"{t[0]}/{t[1]}"))[:2]
+            can_verify = judge is not None
+        else:
+            can_verify = bool(keys.get("groq")) and self.cooldown.get(STRONG, 0) <= time.time()
+
+        if opts and tx_text and can_verify and close_vote():
+            self.q.put(("status", "Close vote, verifying each choice..."))
+            vans = self._verify(keys, tx_text, image_url, judge)
+            if vans:
+                base = "/".join(judge) if judge else STRONG
+                vname = base + "#verify"
+                self.log(f"[verify] {base} -> {vans}")
+                kv = vote_key(vans, opts)
+                score[kv] += WEIGHTS.get(vname, wt(base))
+                keyed.append((vname, vans, kv))
+                raw[vname] = vans
+
+        ranked = score.most_common(2)
+        tied = len(ranked) == 2 and abs(ranked[0][1] - ranked[1][1]) < 1e-9
+        if early_top in score and not close_vote():
+            top = early_top
+        elif tied:
+            top = max(
+                (k for k, v in score.items() if abs(v - ranked[0][1]) < 1e-9),
+                key=lambda k: max(
+                    (not (doubtful and n.split("#")[0] not in readers), weight(n))
+                    for n, _a, nk in keyed if nk == k
+                ),
+            )
+        else:
+            top = ranked[0][0]
+        # shaky copy: show the wording of a model that saw the picture
+        by_weight = sorted(
+            keyed, key=lambda x: (doubtful and x[0].split("#")[0] not in readers, -weight(x[0]), -len(x[1]))
+        )
+        winner = next(a for n, a, k in by_weight if k == top)
+        agree = sum(1 for _n, _a, k in keyed if k == top)
+        keys_by_model = {n: k for n, _a, k in tally([(n, a) for n, a in raw.items() if valid_answer(a)], opts)[0]}
+
+        if opts and top.isdigit() and int(top) in opts and not doubtful:
+            winner = f"{top}) {opts[int(top)]}"
+
+        note = f" ({agree}/{len(keyed)} models agree)"
+        if opts and top.isdigit():
+            note += f" · choice #{top} from the top" + (", number corrected" if fixed else "")
+        elif not tx_text and OPTION_RE.match(winner):
+            note += " · no transcript, choice number counted by the models"
+        if tied:
+            note += " · ⚠ tie vote"
+        if doubtful:
+            note += " · ⚠ question hard to read, check it yourself"
+        elif reading and reading.sure:
+            note += " · question read twice"
+        self.log("Votes: " + ", ".join(f"{k}={v:g}" for k, v in score.most_common()))
+        return winner, note, top, agree, keys_by_model, doubtful, tied
+
+    def solve_once(self, skip_if_unchanged=False):
+        o = self.opts
+        allowed = o.get("allowed")
+        keys = {p: (v if p == "ollama" or allowed is None or p in allowed else "") for p, v in o["keys"].items()}
+        race, strict = o["mode"] == MODES[0], o["mode"] == MODES[2]
+        img = self.capture(o["region"])
+
+        cache_key = (
+            hashlib.sha256(img.tobytes()).hexdigest(), img.size, o["model"], PROMPT_VERSION,
+            tuple(sorted(p for p, v in keys.items() if v)),
+        )
+        if skip_if_unchanged and cache_key == self._loop_key:
+            return
+        self._loop_key = cache_key
+        self._cache_key = cache_key
+
+        hit = None if strict else self.cache.get(cache_key)
+        if hit:
+            self.q.put(("answer", hit["rec"]["final"]))
+            self.q.put(("status", "Done." + hit["note"] + " · from cache (same screen)"))
+            self.last = {**hit["rec"], "latency": {}, "mode": o["mode"],
+                         "t": time.strftime("%Y-%m-%d %H:%M:%S"), "secs": 0}
+            for name in hit["rec"]["answers"]:
+                self.metrics.add(name, "cache_hit")
+            if o["sound"]:
+                self.sound("ok")
+            return
+
+        usable = self._pick_models(MODELS[o["model"]], keys)
+        if not usable:
+            self.q.put(("answer", "—"))
+            self.q.put(("status", "No model is available right now."))
+            self.log("All models are missing keys, offline, rate limited, or text-only with no vision model/OCR.")
+            if o["sound"]:
+                self.sound("fail")
+            self.running.clear()
+            return
+
+        deadline = STRICT_DEADLINE if strict else (HARD_DEADLINE if race else ACCURATE_DEADLINE)
+        min_timeout = STRICT_DEADLINE if strict else 0
+        t_run = time.time()
+        self.q.put(("answer", "…"))
+        self.q.put(("status", "Asking AI..."))
+
+        # one worker per model + one for transcription, so nothing waits in a queue
+        pool = ThreadPoolExecutor(max_workers=len(usable) + 1)
+        fut_name, tx_future, image_url, readers, texts, cloud_vision = self._submit_requests(
+            pool, usable, img, keys, race, min_timeout,
+        )
+        answers, raw, lat, early_top, winner = self._collect_answers(
+            fut_name, tx_future, readers, texts, race, strict, deadline, any(t[0] == "ollama" for t in usable), t_run,
+        )
         pool.shutdown(wait=False, cancel_futures=True)
+
         if not self.running.is_set():
             self.q.put(("answer", "—"))
             self.q.put(("status", "Stopped."))
             return
 
-        keys_by_model, top = {}, None
+        keys_by_model, top, note, agree, doubtful, tied = {}, None, "", 0, False, False
         if not race and answers:
             # reading twice can take longer than answering: wait for it, still reacting to Stop
             wait_until = max(time.time() + 3, t_run + deadline)
             while tx_future and not tx_future.done() and time.time() < wait_until and self.running.is_set():
                 time.sleep(0.1)
-            reading = transcript()
-            tx_text = reading.text if reading else None
-            doubtful = is_doubtful(reading)
-            scale = text_scale(reading)
-
-            def weight(n):
-                return wt(n) * scale.get(n, 1.0)
-
-            if tx_text:
-                self.log("What the AI read:\n" + tx_text[:1500])
-            opts = parse_options(tx_text)
-            # prefer choice-style votes over free text when they carry at least as much weight
-            keyed, score = tally(answers, opts, scale)
-            choice = [(n, a) for n, a, k in keyed if OPTION_RE.match(a) or (opts and k.isdigit())]
-            chosen = {n for n, _ in choice}
-            other_weight = sum(weight(n) for n, _ in answers if n not in chosen)
-            if choice and sum(weight(n) for n, _ in choice) >= other_weight:
-                keyed, score = tally(choice, opts, scale)
-            fixed = any(resolve_answer(a, opts)[2] for _n, a, _k in keyed)
-
-            def close_vote():
-                two = score.most_common(2)
-                return len(two) == 2 and two[0][1] - two[1][1] < 1.2
-
-            judge = None  # a doubtful copy is not checked by a text model but by looking again
-            if doubtful:
-                free = [t for t in cloud_vision if self.cooldown.get(f"{t[0]}/{t[1]}", 0) <= time.time()]
-                if free:
-                    judge = max(free, key=lambda t: wt(f"{t[0]}/{t[1]}"))[:2]
-                can_verify = judge is not None
-            else:
-                can_verify = bool(keys.get("groq")) and self.cooldown.get(STRONG, 0) <= time.time()
-
-            if opts and tx_text and can_verify and close_vote():
-                self.q.put(("status", "Close vote, verifying each choice..."))
-                vans = self._verify(keys, tx_text, image_url, judge)
-                if vans:
-                    base = "/".join(judge) if judge else STRONG
-                    vname = base + "#verify"
-                    self.log(f"[verify] {base} -> {vans}")
-                    kv = vote_key(vans, opts)
-                    score[kv] += WEIGHTS.get(vname, wt(base))
-                    keyed.append((vname, vans, kv))
-                    raw[vname] = vans
-
-            top = early_top if early_top in score and not close_vote() else score.most_common(1)[0][0]
-            # shaky copy: show the wording of a model that saw the picture
-            by_weight = sorted(
-                keyed, key=lambda x: (doubtful and x[0].split("#")[0] not in readers, -weight(x[0]), -len(x[1]))
+            try:
+                reading = tx_future.result(timeout=0) if tx_future is not None else None
+            except Exception:
+                reading = None
+            winner, note, top, agree, keys_by_model, doubtful, tied = self._decide_winner(
+                answers, raw, reading, keys, readers, texts, cloud_vision, image_url, early_top,
             )
-            winner = next(a for n, a, k in by_weight if k == top)
-            agree = sum(1 for _n, _a, k in keyed if k == top)
-            keys_by_model = {n: k for n, _a, k in tally([(n, a) for n, a in raw.items() if valid_answer(a)], opts)[0]}
-
-            if opts and top.isdigit() and int(top) in opts and not doubtful:
-                winner = f"{top}) {opts[int(top)]}"
-
-            note = f" ({agree}/{len(keyed)} models agree)"
-            if opts and top.isdigit():
-                note += f" · choice #{top} from the top" + (", number corrected" if fixed else "")
-            elif not opts:
-                note += " · no transcript, choice number counted by the models"
-            if doubtful:
-                note += " · ⚠ question hard to read, check it yourself"
-            elif reading and reading.sure:
-                note += " · question read twice"
-            self.log("Votes: " + ", ".join(f"{k}={v:g}" for k, v in score.most_common()))
-        else:
-            agree = 0
 
         if not self.running.is_set():  # Stop pressed during verification
             self.q.put(("answer", "—"))
@@ -487,7 +526,7 @@ class Solver:
         self.history.append(rec)
         self.metrics.save()
         self.last = rec
-        if not race and agree >= 2 and not doubtful:
+        if not race and agree >= 2 and not doubtful and not tied:
             self.cache.put(cache_key, {"note": note, "rec": rec})
         self.q.put(("answer", winner))
         self.q.put(("status", "Done." + note))

@@ -11,6 +11,12 @@ def agrees(row, name):
     return same_answer((row.get("answers") or {}).get(name), row.get("final") or "")
 
 def load_dynamic_weights(rows, min_samples=8):
+    """Adjust voting multipliers from graded history.
+
+    Limitation: grading is binary (Correct/Wrong). When the final answer is marked Wrong,
+    models that voted for it are penalized, while disagreeing models receive neither credit
+    nor penalty because the true answer is not recorded.
+    """
     DYN_MULT.clear()
     per = {}
     for r in rows:
@@ -74,6 +80,8 @@ def stats_text(rows):
         if DYN_MULT:
             out += ["", "Weights auto-adjusted by real accuracy: " +
                     ", ".join(f"{k.split('/', 1)[1]} x{v}" for k, v in sorted(DYN_MULT.items()))]
+        if final_right < len(labeled):
+            out += ["Note: when graded Wrong, disagreeing models are not credited (true answer unknown)."]
     else:
         out += ["", "Press ✓ Correct / ✗ Wrong under each answer to measure every model's real accuracy."]
     return "\n".join(out)

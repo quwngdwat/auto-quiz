@@ -34,7 +34,7 @@ def prompt_for(q: dict) -> str:
 def collect(dataset: list[dict], targets: list[tuple[str, str]], keys: dict[str, str], out: str,
             llm: Callable = call_llm, pause: float = 2.0) -> int:
     """Appends one row per (model, question) and skips pairs already recorded, so a run can resume."""
-    done = {(r["model"], r["id"]) for r in read_jsonl(out)} if os.path.exists(out) else set()
+    done = {(r["model"], r["id"]) for r in read_jsonl(out) if not r.get("error")} if os.path.exists(out) else set()
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     written = 0
     with open(out, "a", encoding="utf-8") as f:
@@ -69,6 +69,8 @@ def report(dataset: list[dict], rows: list[dict], prices: dict[str, float] | Non
     items = [Item(q["id"], q["split"], q["answer"]) for q in dataset]
     responses: dict[str, dict[str, Response]] = {}
     for r in rows:
+        if r.get("error"):
+            continue
         responses.setdefault(r["model"], {})[r["id"]] = Response(r["choice"], r["latency"], prices.get(r["model"], 0.0))
     ids = {i.qid for i in items}
     incomplete = {m: len(ids - set(v)) for m, v in responses.items() if ids - set(v)}
