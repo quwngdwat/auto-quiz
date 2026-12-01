@@ -177,7 +177,7 @@ Add keys via **Settings -> API KEYS -> Save keys** (stored in Windows Credential
 | `capture_mode` | `"Full screen"` or `"Custom region"` |
 | `region` | Saved `[x1, y1, x2, y2]` as `0..1` fractions of the primary screen |
 | `ollama_model` | Optional pinned Ollama model (e.g. `"llava:latest"`) |
-| `ui_settings_open`, `ui_log_open` | Persisted collapse state for Settings and Log panels |
+| `ui_log_open` | Persisted collapse state for the Log panel |
 
 </details>
 

@@ -14,7 +14,6 @@ from autoquiz.core.config import (
     CAPTURE_MODES,
     CLOUD_PROVIDERS,
     DEFAULT_HOTKEY,
-    HOTKEYS,
     MODELS,
     MODES,
     PROVIDERS,
@@ -29,7 +28,7 @@ from autoquiz.storage.history_store import HistoryStore
 from autoquiz.storage.secrets import SecretStore, system_backend
 from autoquiz.ui.dashboard import show_dashboard
 from autoquiz.ui.region import open_selector
-from autoquiz.ui.settings import ask_consent, build_privacy
+from autoquiz.ui.settings import ask_consent, open_settings
 from autoquiz.ui.theme import (
     BG,
     BORDER,
@@ -334,84 +333,33 @@ class App:
         cap_box.bind("<<ComboboxSelected>>", lambda _e: self._on_capture_mode())
         self._flat_btn(cline, "Select", self.select_region, padx=8, pady=3).pack(side="left", padx=(8, 0))
 
-        # --- collapsible settings ---
-        has_key = any(self.get_key(p) and p != "ollama" for p in PROVIDERS)
-        self.settings_open = bool(self.cfg.get("ui_settings_open", not has_key))
-        self.settings_btn = tk.Button(
-            r, command=self._toggle_settings, bg=BG, fg=MUTED, activebackground=BG,
-            activeforeground=ORANGE, relief="flat", bd=0, anchor="w", cursor="hand2",
-            font=F(9, bold=True),
-        )
-        self.settings_btn.pack(fill="x", padx=18)
-        self.settings_body = tk.Frame(r, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
-
-        sb = self.settings_body
-        tk.Label(sb, text="Model AI", bg=CARD, fg=MUTED, font=F(9, italic=True)).pack(anchor="w", padx=10, pady=(8, 0))
+        # --- settings & privacy state (edited in a separate window) ---
+        self._settings_win = None
         self.model_var = tk.StringVar(value=list(MODELS)[0])
-        ttk.Combobox(
-            sb, textvariable=self.model_var, values=list(MODELS), state="readonly", style="D.TCombobox",
-        ).pack(fill="x", padx=10, pady=(2, 8))
-
-        hk_row = tk.Frame(sb, bg=CARD)
-        hk_row.pack(fill="x", padx=10, pady=(0, 6))
-        tk.Label(hk_row, text="Hotkey", bg=CARD, fg=MUTED, font=F(9, italic=True)).pack(side="left")
         self.hk_var = tk.StringVar(value=self.hotkey)
-        hk_box = ttk.Combobox(hk_row, textvariable=self.hk_var, values=HOTKEYS, width=11, style="D.TCombobox")
-        hk_box.pack(side="left", padx=8)
-        hk_box.bind("<<ComboboxSelected>>", lambda _e: self._bind_hotkey(self.hk_var.get()))
-        self._flat_btn(hk_row, "Set", lambda: self._bind_hotkey(self.hk_var.get()), padx=10, pady=3).pack(side="left")
-
-        row = tk.Frame(sb, bg=CARD)
-        row.pack(fill="x", padx=10, pady=(0, 8))
         self.loop_var = tk.BooleanVar(value=False)
         self.sound_var = tk.BooleanVar(value=True)
         self.delay_var = tk.DoubleVar(value=1.5)
-        for txt, var in (("Auto loop", self.loop_var), ("Sound", self.sound_var)):
-            tk.Checkbutton(
-                row, text=txt, variable=var, bg=CARD, fg=TEXT, selectcolor=CARD2,
-                activebackground=CARD, activeforeground=ORANGE, font=F(10),
-            ).pack(side="left", padx=(0, 8))
-        tk.Label(row, text="delay (s)", bg=CARD, fg=MUTED, font=F(9, italic=True)).pack(side="left")
-        tk.Spinbox(
-            row, from_=0.5, to=30, increment=0.5, width=4, textvariable=self.delay_var,
-            bg=CARD2, fg=TEXT, buttonbackground=CARD, relief="flat", font=F(9),
-        ).pack(side="left", padx=4)
-
-        # API keys
-        c3 = tk.Frame(sb, bg=CARD)
-        c3.pack(fill="x")
-        self.keys_open = not has_key
-        self.keys_btn = tk.Button(
-            c3, command=self._toggle_keys, bg=CARD, fg=MUTED,
-            activebackground=CARD, activeforeground=ORANGE, relief="flat",
-            bd=0, anchor="w", font=F(9, bold=True), cursor="hand2",
-        )
-        self.keys_btn.pack(fill="x", padx=10, pady=(0, 6))
-        self.keys_body = tk.Frame(c3, bg=CARD)
-        self.key_vars = {}
-        for pr, info in PROVIDERS.items():
-            if pr == "ollama":
-                continue
-            tk.Label(
-                self.keys_body, text=f"{info['label']}  ({info['hint']})", bg=CARD, fg=MUTED,
-                font=F(8, italic=True), anchor="w",
-            ).pack(fill="x", padx=10)
-            var = tk.StringVar(value=self.secrets.get_saved(info["cfg"]))
-            self.key_vars[pr] = var
-            tk.Entry(
-                self.keys_body, textvariable=var, show="•", bg=CARD2, fg=TEXT,
-                insertbackground=TEXT, relief="flat", font=F(10, mono=True),
-            ).pack(fill="x", padx=10, pady=(0, 5), ipady=3)
-        self._flat_btn(self.keys_body, "Save keys", self.save_keys, padx=10, pady=3).pack(anchor="e", padx=10, pady=(0, 8))
-        self._apply_keys_visibility()
-        build_privacy(self, sb)
+        self.key_vars = {
+            pr: tk.StringVar(value=self.secrets.get_saved(info["cfg"]))
+            for pr, info in PROVIDERS.items() if pr != "ollama"
+        }
+        self.allow_vars = {p: tk.BooleanVar(value=p in self.allowed()) for p in CLOUD_PROVIDERS}
+        self.history_var = tk.BooleanVar(value=self.history.enabled)
+        self.retention_var = tk.StringVar(value=str(self.history.retention_days))
         self._refresh_key_label()
 
-        # --- statistics ---
-        self.stats_btn = self._flat_btn(
-            r, "☰ Model stats", lambda: show_dashboard(self.root, self.history, self.solver.metrics), bg=CARD, hi="#1e2440", fg=MUTED, pady=5,
+        # --- settings & statistics buttons ---
+        nav = tk.Frame(r, bg=BG)
+        nav.pack(fill="x", padx=16, pady=(2, 6))
+        self.settings_btn = self._flat_btn(
+            nav, "⚙ Settings", lambda: open_settings(self), bg=CARD, hi="#1e2440", fg=MUTED, pady=5,
         )
-        self.stats_btn.pack(fill="x", padx=16, pady=(8, 6))
+        self.settings_btn.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self.stats_btn = self._flat_btn(
+            nav, "☰ Model stats", lambda: show_dashboard(self.root, self.history, self.solver.metrics), bg=CARD, hi="#1e2440", fg=MUTED, pady=5,
+        )
+        self.stats_btn.pack(side="left", fill="x", expand=True, padx=(4, 0))
 
         # --- status + log ---
         self.status = tk.Label(
@@ -439,7 +387,6 @@ class App:
             foot, text=CREDIT, font=F(8, italic=True), fg=MUTED, bg=BG,
         ).pack(side="right", padx=(0, 14), pady=(2, 8))
 
-        self._apply_settings()
         self._apply_log()
 
     def _on_capture_mode(self):
@@ -478,20 +425,6 @@ class App:
             self.capture_var.set(CAPTURE_MODES[0])
             self.cfg["capture_mode"] = CAPTURE_MODES[0]
             save_cfg(self.cfg)
-
-    def _toggle_settings(self):
-        self.settings_open = not self.settings_open
-        self.cfg["ui_settings_open"] = self.settings_open
-        save_cfg(self.cfg)
-        self._apply_settings()
-
-    def _apply_settings(self):
-        if self.settings_open:
-            self.settings_body.pack(fill="x", padx=16, pady=(2, 0), after=self.settings_btn)
-            self.settings_btn.config(text="▾ Settings")
-        else:
-            self.settings_body.pack_forget()
-            self.settings_btn.config(text="▸ Settings")
 
     def _toggle_log(self):
         self.log_open = not self.log_open
@@ -534,18 +467,6 @@ class App:
             return "local"
         info = PROVIDERS[p]
         return self.secrets.get(info["cfg"], info["env"])
-
-    def _toggle_keys(self):
-        self.keys_open = not self.keys_open
-        self._apply_keys_visibility()
-
-    def _apply_keys_visibility(self):
-        if self.keys_open:
-            self.keys_body.pack(fill="x")
-            self.keys_btn.config(text="▾ API KEYS")
-        else:
-            self.keys_body.pack_forget()
-            self.keys_btn.config(text="▸ API KEYS (click to open)")
 
     def _refresh_key_label(self):
         parts, any_key = [], False

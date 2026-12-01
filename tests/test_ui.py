@@ -173,3 +173,85 @@ def test_ui_mark_reports_when_history_disabled():
         logged.append(app.q.get())
     assert any(k == "log" and "History is disabled" in v for k, v in logged)
     assert not any(k == "log" and "Recorded:" in v for k, v in logged)
+
+
+def test_open_settings_uses_single_separate_window(monkeypatch):
+    app_mod = _import_app_module()
+    from autoquiz.ui import settings as settings_mod
+
+    created = []
+
+    class FakeWidget:
+        def __init__(self, *a, **kw):
+            self.closed = False
+            self.lifted = False
+            self.focused = False
+            self.protocols = {}
+            created.append(self)
+
+        def title(self, *_a):
+            pass
+
+        def configure(self, **_kw):
+            pass
+
+        def attributes(self, *_a):
+            pass
+
+        def resizable(self, *_a):
+            pass
+
+        def protocol(self, name, fn):
+            self.protocols[name] = fn
+
+        def pack(self, **_kw):
+            pass
+
+        def grid(self, **_kw):
+            pass
+
+        def bind(self, *_a):
+            pass
+
+        def winfo_exists(self):
+            return not self.closed
+
+        def deiconify(self):
+            pass
+
+        def lift(self):
+            self.lifted = True
+
+        def focus_force(self):
+            self.focused = True
+
+        def destroy(self):
+            self.closed = True
+
+    fake_tk = types.SimpleNamespace(
+        Toplevel=FakeWidget, Frame=FakeWidget, Label=FakeWidget,
+        Entry=FakeWidget, Checkbutton=FakeWidget, Spinbox=FakeWidget,
+    )
+    fake_ttk = types.SimpleNamespace(Combobox=FakeWidget)
+    monkeypatch.setattr(settings_mod, "tk", fake_tk)
+    monkeypatch.setattr(settings_mod, "ttk", fake_ttk)
+
+    app = _make_fake_app(app_mod)
+    app._font = lambda *a, **kw: ("Segoe UI", 9)
+    app._flat_btn = lambda *a, **kw: FakeWidget()
+    app._settings_win = None
+    app.model_var = FakeVar()
+    app.hk_var = FakeVar("f9")
+    app.loop_var = FakeVar(False)
+    app.sound_var = FakeVar(True)
+    app.delay_var = FakeVar(1.5)
+    app.history_var = FakeVar(True)
+    app.retention_var = FakeVar("0")
+
+    win1 = settings_mod.open_settings(app)
+    assert app._settings_win is win1
+    win2 = settings_mod.open_settings(app)
+    assert win2 is win1 and win1.lifted and win1.focused
+
+    win1.protocols["WM_DELETE_WINDOW"]()
+    assert app._settings_win is None and win1.closed
