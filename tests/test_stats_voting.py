@@ -27,6 +27,7 @@ def test_stats_report():
     finally:
         voting.DYN_MULT.clear()
     assert "Questions solved: 1  (graded: 11)" in text and "REAL ACCURACY" in text and "auto-adjusted" in text
+    assert "not credited" in text
     assert "Press" in stats.stats_text([solved]) and "No data" in stats.stats_text([])
 
 

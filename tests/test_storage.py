@@ -56,7 +56,31 @@ def test_without_a_vault(monkeypatch):
     assert store.set("k", " v ") is False and cfg == {"k": "v"}
     store.set("k", "")
     monkeypatch.setenv("SOME_KEY", "from-env")
+    assert store.get_saved("k") == ""
     assert store.get("k", "SOME_KEY") == "from-env"
+
+
+def test_data_dir_and_one_time_migration(monkeypatch, tmp_path):
+    from autoquiz import main
+    from autoquiz.core.config import CONFIG_FILE, HISTORY_FILE, METRICS_FILE, data_dir
+
+    app_data = tmp_path / "roaming"
+    legacy = tmp_path / "legacy"
+    legacy.mkdir()
+    monkeypatch.setenv("APPDATA", str(app_data))
+    (legacy / CONFIG_FILE).write_text('{"hotkey": "f8"}', encoding="utf-8")
+    (legacy / HISTORY_FILE).write_text('{"final": "1) a"}\n', encoding="utf-8")
+    (legacy / METRICS_FILE).write_text('{"p/m": {"ok": 1}}', encoding="utf-8")
+    monkeypatch.chdir(legacy)
+
+    target = main.use_data_dir()
+    assert target == data_dir() and target.endswith("AutoSolve")
+    assert (app_data / "AutoSolve" / CONFIG_FILE).exists()
+    assert not (legacy / CONFIG_FILE).exists()
+    # Second call will not overwrite destination if another legacy file appears
+    (legacy / CONFIG_FILE).write_text('{"hotkey": "f1"}', encoding="utf-8")
+    main.migrate_legacy_files(str(legacy), target)
+    assert '"f8"' in (app_data / "AutoSolve" / CONFIG_FILE).read_text(encoding="utf-8")
 
 
 def row(days_ago):

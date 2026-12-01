@@ -30,7 +30,7 @@ def test_refusals(ans):
     ("The answer is a primary key", "The answer is a primary key"),
     ("3) Tokyo", "3) Tokyo"), ("B. Paris", "2) Paris"), ("(c) x", "3) x"), ("**2) H₂O**", "2) H₂O"),
     ("Đáp án đúng là C.", "Option 3"), ("So the answer is 4.", "Option 4"),
-    ("Answer: Tokyo", "Tokyo"), ("<think>x</think>", None),
+    ("Answer: Tokyo", "Tokyo"), ("ANSWER: 6", "6"), ("ANSWER: E. coli", "E. coli"), ("<think>x</think>", None),
 ])
 def test_parse_answer(raw, want):
     assert aq.parse_answer(raw) == want
@@ -54,6 +54,23 @@ def test_numbered_question_is_not_a_choice():
 
 def test_free_text_joins_the_matching_choice():
     assert aq.vote_key("Tokyo", {1: "Osaka", 2: "Tokyo"}) == "2"
+
+
+def test_standalone_number_is_value_without_choices(fake, monkeypatch):
+    assert aq.resolve_answer("6", {}) == (None, "6", False)
+    assert aq.vote_key("6", {}) == "6"
+    assert aq.resolve_answer("6", {1: "4", 2: "6", 3: "8"}) == (2, "6", False)
+
+    open_tx = "How many faces does a cube have?"
+    monkeypatch.setattr(
+        aq, "call_llm",
+        lambda p, k, m, msgs, raw=False, min_timeout=0, **_: (f"{p}/{m}", open_tx if raw else "6", 0.01),
+    )
+    app = make_app(mode=1)
+    app.solve_once()
+    out = outputs(app)
+    assert out["answer"] == "6"
+    assert "no transcript" not in out["status"]
 
 
 def test_damaged_history_line_is_skipped(tmp_path):

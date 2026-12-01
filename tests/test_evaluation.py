@@ -80,14 +80,15 @@ def test_collect_resumes_and_stops_on_rate_limit(tmp_path):
         seen.append(model)
         if len(seen) == 2:
             raise RuntimeError("boom")
-        if len(seen) == 3:
+        if len(seen) == 3 and len(benchmark.read_jsonl(out)) >= 2:
             raise RateLimited("p/m", 5)
         return "p/m", f"{data[0]['answer']}) {data[0]['options'][data[0]['answer'] - 1]}", 0.1
 
     assert benchmark.collect(data, [("p", "m")], {"p": "k"}, out, llm=llm, pause=0) == 2
-    assert benchmark.collect(data, [("p", "m")], {"p": "k"}, out, llm=llm, pause=0) == 1
+    assert benchmark.collect(data, [("p", "m")], {"p": "k"}, out, llm=llm, pause=0) == 2
     rows = benchmark.read_jsonl(out)
-    assert rows[0]["choice"] == data[0]["answer"] and rows[1]["error"] == "boom" and len(rows) == 3
+    assert rows[0]["choice"] == data[0]["answer"] and rows[1]["error"] == "boom" and len(rows) == 4
+    assert rows[2]["error"] == "" and rows[3]["error"] == ""
 
 
 def test_collect_without_keys(monkeypatch, capsys):

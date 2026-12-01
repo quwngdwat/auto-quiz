@@ -106,3 +106,43 @@ def test_ocr_is_the_fallback_when_nothing_can_copy_the_question(llm):
     app.opts["model"] = "GPT OSS 120B"
     app.solve_once()
     assert outputs(app)["answer"].startswith("3")
+
+
+def test_tie_vote_warns_and_is_not_cached(llm):
+    app = make_app()
+    reading = aq.Reading("Q?\n1) a\n2) b", True)
+    # Give equal weights so it's an exact tie
+    app.opts["keys"] = {**KEYS, "groq": ""}
+    winner, note, top, agree, _kbm, _doubtful, tied = app._decide_winner(
+        [("groq/openai/gpt-oss-20b", "1) a"), ("openrouter/openrouter/free", "2) b")],
+        {"groq/openai/gpt-oss-20b": "1) a", "openrouter/openrouter/free": "2) b"},
+        reading, {**KEYS, "groq": ""}, set(), [], [], None, None,
+    )
+    assert tied is True and "⚠ tie vote" in note and winner in ("1) a", "2) b")
+    # Also verify non-tie path from _decide_winner works independently (without close-vote verify)
+    winner2, note2, top2, agree2, *_rest, tied2 = app._decide_winner(
+        [("gemini/gemini-3.5-flash-lite", "1) a"), ("gemini/gemini-3.1-flash-lite", "1) a"), ("groq/qwen/qwen3.8-27b", "2) b")],
+        {"gemini/gemini-3.5-flash-lite": "1) a", "gemini/gemini-3.1-flash-lite": "1) a", "groq/qwen/qwen3.8-27b": "2) b"},
+        reading, KEYS, set(), [], [], None, None,
+    )
+    assert tied2 is False and top2 == "1" and winner2 == "1) a" and agree2 == 2
+
+
+def test_mark_when_history_disabled(llm):
+    app = make_app()
+    app.solve_once()
+    before = len(app.history.read())
+    app.history.enabled = False
+    assert app.mark(True) is False
+    assert "History is disabled" in outputs(app)["log"]
+    assert len(app.history.read()) == before
+
+
+def test_auto_loop_skips_unchanged_screen(llm):
+    app = make_app(mode=0)  # Fastest mode normally does not cache
+    threading.Timer(0.35, app.running.clear).start()
+    worker = threading.Thread(target=app.run, args=(True, 0.05))
+    worker.start()
+    worker.join(5)
+    assert not worker.is_alive()
+    assert len(llm) == 6  # 1 transcribe + 5 main models = 1 single solve_once() across the entire loop

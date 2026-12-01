@@ -19,6 +19,10 @@ class Reply:
     def json(self):
         return self._data
 
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"HTTP {self.status_code}")
+
 
 def script(monkeypatch, *steps):
     """Each call to SESSION.post takes the next step: a Reply to return or an exception to raise."""
@@ -228,6 +232,36 @@ def test_parse_wait(reply, want):
 
 def test_ollama_warm_up_sends_no_content(monkeypatch):
     calls = script(monkeypatch, Reply())
-    monkeypatch.setattr(base.SESSION, "post", lambda url, headers=None, json=None, timeout=None: calls.append(json))
+    monkeypatch.setattr(base.SESSION, "post", lambda url, headers=None, json=None, timeout=None: (calls.append(json), Reply())[1])
     registry.get("ollama").warm_up("m")
     assert calls == [{"model": "m", "keep_alive": "30m"}]
+    monkeypatch.setattr(base.SESSION, "post", lambda *a, **k: Reply(404))
+    with pytest.raises(requests.HTTPError):
+        registry.get("ollama").warm_up("missing")
+
+
+def test_ollama_stalls_do_not_block_cloud_providers(monkeypatch):
+    from autoquiz.providers import ollama
+
+    monkeypatch.setattr(ollama, "_OLLAMA_SLOTS", threading.BoundedSemaphore(2))
+    entered, release = threading.Event(), threading.Event()
+    count, lock = [0], threading.Lock()
+
+    def post(url, headers=None, json=None, timeout=None):
+        if "11434" in url:
+            with lock:
+                count[0] += 1
+                if count[0] == 2:
+                    entered.set()
+            release.wait(2)
+        return Reply()
+
+    monkeypatch.setattr(base.SESSION, "post", post)
+    ol_threads = [threading.Thread(target=registry.call_llm, args=("ollama", "", "m", MSG)) for _ in range(3)]
+    for t in ol_threads:
+        t.start()
+    assert entered.wait(1)
+    assert registry.call_llm("groq", "k", "m", MSG)[1] == "3) x"
+    release.set()
+    for t in ol_threads:
+        t.join(2)
