@@ -140,9 +140,22 @@ def test_mark_when_history_disabled(llm):
 
 def test_auto_loop_skips_unchanged_screen(llm):
     app = make_app(mode=0)  # Fastest mode normally does not cache
+    captures, submits = [0], [0]
+    orig_capture, orig_submit = app.capture, app._submit_requests
+
+    def wrap_capture(region):
+        captures[0] += 1
+        return orig_capture(region)
+
+    def wrap_submit(*a, **kw):
+        submits[0] += 1
+        return orig_submit(*a, **kw)
+
+    app.capture = wrap_capture
+    app._submit_requests = wrap_submit
     threading.Timer(0.35, app.running.clear).start()
     worker = threading.Thread(target=app.run, args=(True, 0.05))
     worker.start()
     worker.join(5)
     assert not worker.is_alive()
-    assert len(llm) == 6  # 1 transcribe + 5 main models = 1 single solve_once() across the entire loop
+    assert captures[0] >= 2 and submits[0] == 1
