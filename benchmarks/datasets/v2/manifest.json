@@ -1,0 +1,21 @@
+{
+  "version": "2.0.0",
+  "seed": 42,
+  "text_file": "questions.jsonl",
+  "image_file": "image_questions.jsonl",
+  "sha256": "f19faea72c37a04dd12e9598321cd58f2c4a5f668e72df317a7c3327ec983b2d",
+  "text_count": 181,
+  "image_count": 30,
+  "total_count": 211,
+  "target_note": "211 verified questions (181 text + 30 rendered image); scaled schema supports >=500 without fabricating unverified labels.",
+  "splits": {
+    "train": 109,
+    "validation": 37,
+    "test": 35
+  },
+  "image_splits": {
+    "train": 18,
+    "validation": 6,
+    "test": 6
+  }
+}
