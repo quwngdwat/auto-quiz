@@ -352,10 +352,10 @@ def build(out_dir: Path = OUT_DIR, seed: int = 42) -> dict[str, Any]:
 
     text_path = out_dir / "questions.jsonl"
     image_path = out_dir / "image_questions.jsonl"
-    with open(text_path, "w", encoding="utf-8") as f:
+    with open(text_path, "w", encoding="utf-8", newline="\n") as f:
         for q in text_questions:
             f.write(json.dumps(q.to_dict(), ensure_ascii=False) + "\n")
-    with open(image_path, "w", encoding="utf-8") as f:
+    with open(image_path, "w", encoding="utf-8", newline="\n") as f:
         for q in image_questions:
             f.write(json.dumps(q.to_dict(), ensure_ascii=False) + "\n")
 

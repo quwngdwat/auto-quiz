@@ -105,5 +105,5 @@ def dataset_sha256(paths: list[Path]) -> str:
     h = hashlib.sha256()
     for p in sorted(paths, key=lambda x: x.name):
         h.update(p.name.encode("utf-8"))
-        h.update(p.read_bytes())
+        h.update(p.read_bytes().replace(b"\r\n", b"\n"))
     return h.hexdigest()

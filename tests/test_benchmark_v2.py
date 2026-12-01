@@ -10,7 +10,7 @@ from autoquiz.engine import voting
 from autoquiz.providers.base import GenerateResult
 from benchmarks import runner
 from benchmarks.cost_tracker import aggregate_costs, compute_request_cost, load_pricing
-from benchmarks.dataset import DatasetValidationError, stratified_split, validate_dataset
+from benchmarks.dataset import DatasetValidationError, dataset_sha256, stratified_split, validate_dataset
 from benchmarks.evaluator import build_strategies, run_benchmark
 from benchmarks.image_benchmark import char_error_rate, run_image_benchmark, token_error_rate
 from benchmarks.latency_tracker import summarize_latencies
@@ -58,6 +58,16 @@ def test_v2_dataset_loads_cleanly_and_has_no_split_overlap():
     assert len(train_ids) + len(val_ids) + len(test_ids) == len(ds.questions)
     img_ids = {q.id for q in ds.image_questions}
     assert not (img_ids & (train_ids | val_ids | test_ids))
+
+
+def test_dataset_checksum_is_line_ending_independent(tmp_path):
+    lf = tmp_path / "same.jsonl"
+    crlf_dir = tmp_path / "win"
+    crlf_dir.mkdir()
+    crlf = crlf_dir / "same.jsonl"
+    lf.write_bytes(b'{"a": 1}\n{"b": 2}\n')
+    crlf.write_bytes(b'{"a": 1}\r\n{"b": 2}\r\n')
+    assert dataset_sha256([lf]) == dataset_sha256([crlf])
 
 
 def test_dataset_schema_validation_rejects_bad_items(tmp_path):
