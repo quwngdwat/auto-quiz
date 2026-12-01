@@ -1,4 +1,5 @@
 import os
+import urllib.parse
 
 CONFIG_FILE = "quiz_config.json"
 
@@ -18,11 +19,21 @@ def data_path(filename: str) -> str:
 
 EARLY_STOP_AGREE = 3
 
+FAST_DEADLINE = 5.0
+
+FAST_TIMEOUT = 5.0
+
 HARD_DEADLINE = 15
 
 ACCURATE_DEADLINE = 20  # the question is read twice before text models start
 
 STRICT_DEADLINE = 35
+
+FAST_MAX_DIM = 1024
+
+FAST_JPEG_QUALITY = 82
+
+CAPTURE_SETTLE_DELAY = 0.06
 
 HOTKEYS = [
     "`", "f1", "f2", "f4", "f8", "f9", "f10",
@@ -130,3 +141,65 @@ MAX_IMAGE_CHARS = 3_800_000  # base64 length of one image, small enough for ever
 
 CLOUD_PROVIDERS = ("groq", "gemini", "openrouter", "cohere")
 DEFAULT_HOTKEY = "f9"
+
+
+def fast_timeout() -> float:
+    """Bounded per-request HTTP timeout (default 5.0s) for Fastest mode."""
+    raw = os.environ.get("AUTOQUIZ_FAST_TIMEOUT", "")
+    if not raw.strip():
+        return FAST_TIMEOUT
+    try:
+        return max(1.0, min(30.0, float(raw)))
+    except ValueError:
+        return FAST_TIMEOUT
+
+
+def normalize_ollama_base(host: str | None) -> str:
+    """Normalize an OLLAMA_HOST value (with or without scheme/trailing slash) to an http(s) base URL."""
+    raw = (host or "").strip()
+    if not raw:
+        return OLLAMA_BASE
+    if "://" not in raw:
+        raw = "http://" + raw
+    parsed = urllib.parse.urlsplit(raw)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return OLLAMA_BASE
+    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path.rstrip("/"), "", ""))
+
+
+def ollama_base(override: str | None = None) -> str:
+    """Resolve the active Ollama base URL from an explicit override, OLLAMA_HOST, or default."""
+    return normalize_ollama_base(override or os.environ.get("OLLAMA_HOST") or OLLAMA_BASE)
+
+
+def load_dotenv(path: str = ".env", override: bool = False) -> dict[str, str]:
+    """Minimal zero-dependency .env loader. Existing OS environment variables win unless override=True."""
+    if not path or not os.path.isfile(path):
+        return {}
+    loaded: dict[str, str] = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return {}
+    for line in lines:
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s.startswith("export "):
+            s = s[7:].strip()
+        if "=" not in s:
+            continue
+        key, val = s.split("=", 1)
+        key = key.strip()
+        if not key:
+            continue
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        elif " #" in val:
+            val = val.split(" #", 1)[0].rstrip()
+        loaded[key] = val
+        if override or key not in os.environ:
+            os.environ[key] = val
+    return loaded

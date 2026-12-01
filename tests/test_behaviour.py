@@ -303,6 +303,30 @@ def test_oversized_image_is_still_accepted_by_the_apis():
     assert url.startswith("data:image/jpeg;base64,") and len(url) <= 300_000
 
 
+def test_fast_jpeg_downscale_and_compression():
+    img = Image.effect_noise((2000, 1000), 30).convert("RGB")
+    png_url = aq.to_data_url(img)
+    fast_url = aq.to_fast_data_url(img)
+    assert fast_url.startswith("data:image/jpeg;base64,")
+    decoded = decode(fast_url)
+    assert max(decoded.size) <= 1024
+    assert len(fast_url) < len(png_url) * 0.4
+    capped = aq.to_fast_data_url(img, limit=25_000)
+    assert len(capped) <= 25_000
+    small = Image.new("RGBA", (640, 480), "white")
+    assert decode(aq.to_fast_data_url(small)).size == (640, 480)
+
+
+@pytest.mark.parametrize("raw,want", [
+    ('Sure, here is the answer: {"answer": "3) Tokyo", "confidence": 0.9}', "3) Tokyo"),
+    ('Analysis {ignored} -> ```json\n{"choice": "B"}\n```', "Option 2"),
+    ('{"option": 4, "text": "Nara"}', "4) Nara"),
+    ('{"final_answer": "42"}', "42"),
+])
+def test_json_fallback_extracts_answer_from_conversational_output(raw, want):
+    assert aq.parse_answer(raw) == want
+
+
 QUESTION = ("Cho bảng SinhVien:\nMaSV | HoTen | Diem\nSV01 | An | 8.5\nSV02 | Bình | 7\n"
             "Truy vấn π_{HoTen}(σ_{Diem>8}(SinhVien)) trả về gì?\n1) {An}\n2) {Bình}\n3) {An, Bình}\n4) Rỗng")
 

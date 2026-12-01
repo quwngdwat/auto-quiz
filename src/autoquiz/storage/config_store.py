@@ -12,7 +12,19 @@ def load_cfg(path: str | None = None) -> dict[str, Any]:
             data = json.load(f)
     except (OSError, ValueError):
         return {}
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    # Accept "roi" as an alias for "region" when provided in external config files.
+    if "region" not in data and "roi" in data:
+        roi = data["roi"]
+        if isinstance(roi, (list, tuple)) and len(roi) == 4:
+            data["region"] = list(roi)
+        elif isinstance(roi, dict) and (
+            {"left", "top", "width", "height"} <= roi.keys()
+            or {"x1", "y1", "x2", "y2"} <= roi.keys()
+        ):
+            data["region"] = roi
+    return data
 
 
 def save_cfg(cfg: dict[str, Any], path: str | None = None) -> None:

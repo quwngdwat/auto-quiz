@@ -265,3 +265,35 @@ def test_ollama_stalls_do_not_block_cloud_providers(monkeypatch):
     release.set()
     for t in ol_threads:
         t.join(2)
+
+
+def test_max_timeout_and_max_retries_cap_fast_mode(monkeypatch):
+    calls = script(monkeypatch, Reply())
+    registry.call_llm("groq", "k", "qwen/qwen3.8-27b", MSG, max_timeout=5.0, max_retries=0)
+    assert calls[0]["timeout"] == 5.0
+    calls = script(monkeypatch, Reply(503))
+    with pytest.raises(RateLimited):
+        registry.call_llm("groq", "k", "m", MSG, max_timeout=5.0, max_retries=0)
+    assert len(calls) == 1
+    assert calls[0]["timeout"] == 5.0
+
+
+def test_ollama_host_env_override(monkeypatch):
+    from autoquiz.providers import ollama_models
+
+    monkeypatch.setenv("OLLAMA_HOST", "192.168.1.50:11434/")
+    calls = script(monkeypatch, Reply())
+    registry.call_llm("ollama", "", "llava:latest", MSG, max_timeout=5.0)
+    assert calls[0]["url"] == "http://192.168.1.50:11434/v1/chat/completions"
+    assert calls[0]["body"]["keep_alive"] == "30m"
+    assert calls[0]["timeout"] == 5.0
+
+    seen_urls = []
+
+    class Resp:
+        def json(self):
+            return {"models": [{"name": "llava:latest"}]}
+
+    monkeypatch.setattr(ollama_models.requests, "get", lambda u, timeout=1.0: (seen_urls.append(u), Resp())[1])
+    assert ollama_models.ollama_models() == ["llava:latest"]
+    assert seen_urls == ["http://192.168.1.50:11434/api/tags"]

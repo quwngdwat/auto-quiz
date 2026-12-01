@@ -1,7 +1,7 @@
 import threading
 from typing import Any
 
-from autoquiz.core.config import OLLAMA_BASE
+from autoquiz.core.config import PROVIDERS, ollama_base
 from autoquiz.core.exceptions import RateLimited
 from autoquiz.providers.base import SESSION, ChatProvider, GenerateRequest
 
@@ -10,20 +10,26 @@ _OLLAMA_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_OLLAMA)
 
 
 class OllamaProvider(ChatProvider):
-    timeout = 120.0
+    timeout = 30.0
     max_retries = 0  # a local server that is down will not come back within a backoff
 
     def _semaphore(self) -> threading.BoundedSemaphore:
         return _OLLAMA_SLOTS
 
+    def endpoint(self) -> str:
+        if self.url == PROVIDERS["ollama"]["url"]:
+            return ollama_base() + "/v1/chat/completions"
+        return self.url
+
     def warm_up(self, model: str) -> None:
         """Load a local model into RAM; sends no content."""
-        r = SESSION.post(OLLAMA_BASE + "/api/generate", json={"model": model, "keep_alive": "30m"}, timeout=180)
+        r = SESSION.post(ollama_base() + "/api/generate", json={"model": model, "keep_alive": "30m"}, timeout=180)
         r.raise_for_status()
 
     def build_body(self, request: GenerateRequest) -> dict[str, Any]:
         body = super().build_body(request)
         body.pop("reasoning_effort", None)
+        body.setdefault("keep_alive", "30m")
         return body
 
     def headers(self, key: str) -> dict[str, str]:

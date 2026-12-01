@@ -1,3 +1,4 @@
+import json
 import re
 from difflib import SequenceMatcher
 
@@ -96,7 +97,56 @@ def strip_thinking(text):
     """Drop reasoning blocks, also unclosed ones: reasoning is not the answer."""
     return re.sub(r"<think>.*?(?:</think>|\Z)", "", text or "", flags=re.S).split("</think>")[-1].strip()
 
-def parse_answer(text):
+JSON_ANSWER_KEYS = ("answer", "final_answer", "choice", "option", "selected", "result", "đáp án", "dap_an")
+JSON_CHOICE_KEYS = ("choice", "option", "selected")
+JSON_TEXT_KEYS = ("text", "option_text", "label", "content")
+
+
+def extract_json_answer(text: str) -> str | None:
+    """Regex-backed JSON fallback when an LLM wraps a JSON object in extra conversational text."""
+    cleaned = strip_thinking(text)
+    m = re.search(r"\{.*\}", cleaned, re.DOTALL)
+    if not m:
+        return None
+
+    parsed_dicts: list[dict[object, object]] = []
+    try:
+        obj = json.loads(m.group(0))
+        if isinstance(obj, dict):
+            parsed_dicts.append(obj)
+    except ValueError:
+        decoder = json.JSONDecoder()
+        for start_m in re.finditer(r"\{", cleaned):
+            try:
+                obj, _ = decoder.raw_decode(cleaned, start_m.start())
+                if isinstance(obj, dict):
+                    parsed_dicts.append(obj)
+            except ValueError:
+                continue
+
+    for obj in parsed_dicts:
+        low = {str(k).strip().lower(): v for k, v in obj.items()}
+        for key in JSON_ANSWER_KEYS:
+            val = low.get(key)
+            if val is None or isinstance(val, (bool, list, dict)):
+                continue
+            sval = str(int(val) if isinstance(val, float) and val.is_integer() else val).strip()
+            if not sval:
+                continue
+            extra = next(
+                (str(low[tk]).strip() for tk in JSON_TEXT_KEYS if low.get(tk) not in (None, "")),
+                "",
+            )
+            if extra and re.fullmatch(r"[1-6A-Fa-f]", sval):
+                idx = LETTER_TO_NUM.get(sval.upper(), sval)
+                return f"{idx}) {extra}"
+            if key in JSON_CHOICE_KEYS and re.fullmatch(r"[1-6A-Fa-f]", sval):
+                return f"Option {LETTER_TO_NUM.get(sval.upper(), sval)}"
+            return parse_answer(sval, _allow_json=False) or sval
+    return None
+
+
+def parse_answer(text, _allow_json: bool = True):
     t = join_math_lines(strip_thinking(text))
     lines = [strip_markdown(ln) for ln in t.splitlines() if not ln.strip().startswith("```")]
     lines = [ln for ln in lines if ln and ln not in ("**", "***", "---")]
@@ -107,7 +157,11 @@ def parse_answer(text):
     if finals:
         i, stated = finals[-1]
         stated = strip_markdown(stated) or (lines[i + 1] if i + 1 < len(lines) else "")
-        return parse_answer(stated) if stated else None
+        return parse_answer(stated, _allow_json=_allow_json) if stated else None
+    if _allow_json:
+        json_ans = extract_json_answer(t)
+        if json_ans:
+            return json_ans
     first = lines[0].strip()
     if len(lines) > 1 and re.search(r"(?i:answer|result|đáp án|kết quả|\bis|\blà)\s*:$", first):
         first = lines[1]  # "The result is:" followed by the formula

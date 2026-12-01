@@ -253,3 +253,28 @@ def test_auto_loop_retries_after_failure(monkeypatch, tmp_path):
     attempt[0] = 1
     app.solve_once(skip_if_unchanged=True)
     assert app.last is not None and app.last["final"] == "1) a"
+
+
+def test_fast_mode_uses_jpeg_5s_timeout_and_async_solve(monkeypatch, tmp_path):
+    import asyncio
+
+    monkeypatch.chdir(tmp_path)
+    seen = []
+
+    def inspect_call(provider, key, model, messages, raw=False, min_timeout=0, max_timeout=None, max_retries=None, **_):
+        if not raw:
+            content = messages[0]["content"]
+            img_url = next((x["image_url"]["url"] for x in content if isinstance(x, dict) and x.get("type") == "image_url"), None) if isinstance(content, list) else None
+            seen.append((provider, max_timeout, max_retries, img_url))
+        return f"{provider}/{model}", "1) a", 0.01
+
+    monkeypatch.setattr(aq, "call_llm", inspect_call)
+    from PIL import Image
+
+    app = make_app(mode=0)
+    app.capture = lambda _r: Image.new("RGB", (2048, 1024), "white")
+    asyncio.run(app.solve_once_async())
+    app.close()
+    assert seen
+    assert all(mt == 5.0 and mr == 0 for _p, mt, mr, _u in seen)
+    assert any(u and u.startswith("data:image/jpeg;base64,") for _p, _mt, _mr, u in seen)

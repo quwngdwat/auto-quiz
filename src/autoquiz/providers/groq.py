@@ -16,7 +16,10 @@ class GroqProvider(ChatProvider):
 
     def timeout_for(self, request: GenerateRequest) -> float:
         slow = request.model.startswith("qwen/") and not request.raw
-        return max(30.0 if slow else self.timeout, request.min_timeout)
+        t = max(30.0 if slow else self.timeout, request.min_timeout)
+        if request.max_timeout is not None:
+            t = min(t, request.max_timeout)
+        return max(0.5, t)
 
     def adjust_after_400(self, response: Any, body: dict[str, Any]) -> bool:
         if not body.get("model", "").startswith("qwen/") or "reasoning" not in response.text.lower():

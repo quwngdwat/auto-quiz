@@ -1,7 +1,8 @@
 import os
 import shutil
 
-from autoquiz.core.config import CONFIG_FILE, HISTORY_FILE, METRICS_FILE, data_dir
+from autoquiz.capture.screen import enable_dpi_awareness
+from autoquiz.core.config import CONFIG_FILE, HISTORY_FILE, METRICS_FILE, data_dir, load_dotenv
 
 
 def migrate_legacy_files(source_dir: str | None = None, target_dir: str | None = None) -> list[str]:
@@ -33,7 +34,10 @@ def use_data_dir() -> str:
 
 
 def main() -> None:
-    use_data_dir()
+    load_dotenv(".env")
+    enable_dpi_awareness()
+    path = use_data_dir()
+    load_dotenv(os.path.join(path, ".env"))
     import tkinter as tk
 
     from autoquiz.ui.app import App
@@ -43,7 +47,11 @@ def main() -> None:
     try:
         root.mainloop()
     finally:
-        app.solver.running.clear()
+        close = getattr(app.solver, "close", None)
+        if callable(close):
+            close()
+        else:
+            app.solver.running.clear()
         app.solver.metrics.save()
     # Non-daemon ThreadPoolExecutor worker threads (e.g. a blocked Ollama request) must not linger after exit.
     os._exit(0)

@@ -1,11 +1,11 @@
 import requests
 
 from autoquiz.core.config import (
-    OLLAMA_BASE,
     OLLAMA_GOOD_READERS,
     OLLAMA_TEXT_ONLY,
     OLLAMA_VISION_HINTS,
     OLLAMA_WEAK_READERS,
+    ollama_base,
 )
 
 
@@ -30,7 +30,7 @@ def is_cloud_model(name):
 
 def ollama_models():
     try:
-        r = requests.get(OLLAMA_BASE + "/api/tags", timeout=1.0)
+        r = requests.get(ollama_base() + "/api/tags", timeout=1.0)
         return [m["name"] for m in r.json().get("models", []) if not is_cloud_model(m["name"])]
     except Exception:
         return []

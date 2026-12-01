@@ -56,6 +56,8 @@ class GenerateRequest:
     min_timeout: float = 0
     cancelled: Callable[[], bool] | None = None
     observer: Callable[[str, str], None] | None = None  # (model name, event)
+    max_timeout: float | None = None
+    max_retries: int | None = None
 
 
 @dataclass(frozen=True)
@@ -101,11 +103,17 @@ class ChatProvider(AIProvider):
                 body["reasoning_effort"] = "low"
         return body
 
+    def endpoint(self) -> str:
+        return self.url
+
     def headers(self, key: str) -> dict[str, str]:
         return {"Authorization": f"Bearer {key}"}
 
     def timeout_for(self, request: GenerateRequest) -> float:
-        return max(self.timeout, request.min_timeout)
+        t = max(self.timeout, request.min_timeout)
+        if request.max_timeout is not None:
+            t = min(t, request.max_timeout)
+        return max(0.5, t)
 
     def adjust_after_400(self, response: Any, body: dict[str, Any]) -> bool:
         """Change the body and return True to try once more after HTTP 400."""
@@ -146,7 +154,7 @@ class ChatProvider(AIProvider):
     # ---- shared flow ----
     def health_check(self, key: str = "") -> bool:
         try:
-            SESSION.head(self.url, headers=self.headers(key) if key else {}, timeout=4)
+            SESSION.head(self.endpoint(), headers=self.headers(key) if key else {}, timeout=2)
             return True
         except requests.exceptions.RequestException:
             return False
@@ -162,14 +170,16 @@ class ChatProvider(AIProvider):
     def _post(self, request: GenerateRequest, name: str, body: dict[str, Any]) -> Any:
         """One logical request: bounded concurrency, cancel, retry with exponential backoff and jitter."""
         attempt = 0
+        max_retries = self.max_retries if request.max_retries is None else max(0, request.max_retries)
         slots = self._semaphore()
+        endpoint = self.endpoint()
         while True:
             while not slots.acquire(timeout=0.1):
                 self._check_cancel(request, name)
             try:
                 self._check_cancel(request, name)
                 response = SESSION.post(
-                    self.url, headers=self.headers(request.key), json=body, timeout=self.timeout_for(request)
+                    endpoint, headers=self.headers(request.key), json=body, timeout=self.timeout_for(request)
                 )
             except requests.exceptions.ConnectTimeout:
                 response = None
@@ -181,7 +191,7 @@ class ChatProvider(AIProvider):
             finally:
                 slots.release()
             retryable = response is None or response.status_code in TRANSIENT
-            if not retryable or attempt >= self.max_retries:
+            if not retryable or attempt >= max_retries:
                 if response is None:
                     raise self.connection_error(name)
                 return response

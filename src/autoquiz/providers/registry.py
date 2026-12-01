@@ -25,9 +25,20 @@ for _id, _cls in (
     register(_id, _cls(_id, PROVIDERS[_id]["url"]))
 
 
-def call_llm(provider, key, model, messages, raw=False, min_timeout=0, cancelled=None, observer=None):
+def call_llm(
+    provider,
+    key,
+    model,
+    messages,
+    raw=False,
+    min_timeout=0,
+    cancelled=None,
+    observer=None,
+    max_timeout=None,
+    max_retries=None,
+):
     """-> (name, answer or raw text, seconds)"""
     result = get(provider).generate(
-        GenerateRequest(model, messages, key, raw, min_timeout, cancelled, observer)
+        GenerateRequest(model, messages, key, raw, min_timeout, cancelled, observer, max_timeout, max_retries)
     )
     return result.name, result.text, result.seconds

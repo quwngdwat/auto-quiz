@@ -17,7 +17,8 @@ def open_selector(app, then):
         win.attributes("-topmost", True)
         cv = tk.Canvas(win, width=sw, height=sh, highlightthickness=0, cursor="crosshair")
         cv.pack()
-        win.bg_img = ImageTk.PhotoImage(shot.resize((sw, sh)), master=win)
+        display_shot = shot if shot.size == (sw, sh) else shot.resize((sw, sh))
+        win.bg_img = ImageTk.PhotoImage(display_shot, master=win)
         cv.create_image(0, 0, image=win.bg_img, anchor="nw")
         cv.create_rectangle(sw // 2 - 260, 12, sw // 2 + 260, 48, fill=BG, outline=BORDER)
         cv.create_text(sw // 2, 30, text="Drag to select a region  ·  Esc / right-click: cancel",

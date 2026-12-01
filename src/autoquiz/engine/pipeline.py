@@ -1,4 +1,5 @@
 """The solving flow. Knows nothing about tkinter or any particular provider's protocol."""
+import asyncio
 import hashlib
 import queue
 import re
@@ -8,12 +9,13 @@ from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
-from autoquiz.capture.image_processor import to_data_url
+from autoquiz.capture.image_processor import to_data_url, to_fast_data_url
 from autoquiz.capture.ocr import HAS_OCR, ocr_fallback
 from autoquiz.core.config import (
     ACCURATE_DEADLINE,
     ALL_TARGETS,
     BACKUP,
+    FAST_DEADLINE,
     HARD_DEADLINE,
     MODELS,
     MODES,
@@ -21,6 +23,7 @@ from autoquiz.core.config import (
     STRONG,
     WEAK_PROVIDERS,
     WEIGHTS,
+    fast_timeout,
 )
 from autoquiz.core.exceptions import Cancelled, RateLimited
 from autoquiz.core.logger import redact
@@ -87,6 +90,21 @@ class Solver:
         self._loop_key = None
         self._ol_names: list[str] = []
         self._secrets: tuple[str, ...] = ()
+        self._pool: ThreadPoolExecutor | None = None
+        self._pool_lock = threading.Lock()
+
+    def _get_pool(self, min_workers: int = 12) -> ThreadPoolExecutor:
+        with self._pool_lock:
+            if self._pool is None:
+                self._pool = ThreadPoolExecutor(max_workers=max(12, min_workers), thread_name_prefix="autoquiz")
+            return self._pool
+
+    def close(self) -> None:
+        self.running.clear()
+        with self._pool_lock:
+            pool, self._pool = self._pool, None
+        if pool is not None:
+            pool.shutdown(wait=False, cancel_futures=True)
 
     def log(self, text):
         self.q.put(("log", redact(text, self._secrets)))
@@ -94,14 +112,23 @@ class Solver:
     def _observe(self, name, event):
         self.metrics.add(name, event)
 
-    def _call(self, provider, key, model, messages, raw=False, min_timeout=0):
+    def _call(self, provider, key, model, messages, raw=False, min_timeout=0, max_timeout=None, max_retries=None):
         name = f"{provider}/{model}"
         self._secrets = tuple(dict.fromkeys((*self._secrets, key))) if len(key) >= 8 else self._secrets
         if not self.running.is_set():
             raise Cancelled(f"{name}: stopped")
+        kw = {
+            "raw": raw,
+            "min_timeout": min_timeout,
+            "cancelled": lambda: not self.running.is_set(),
+            "observer": self._observe,
+        }
+        if max_timeout is not None:
+            kw["max_timeout"] = max_timeout
+        if max_retries is not None:
+            kw["max_retries"] = max_retries
         try:
-            result = self.llm(provider, key, model, messages, raw=raw, min_timeout=min_timeout,
-                              cancelled=lambda: not self.running.is_set(), observer=self._observe)
+            result = self.llm(provider, key, model, messages, **kw)
         except Cancelled:
             raise
         except Exception:
@@ -156,11 +183,11 @@ class Solver:
         pick = pref if pref in names else (min(vision, key=ollama_rank) if vision else names[0])
         return ("ollama", pick, ollama_kind(pick))
 
-    def _solve_text(self, prov, model, key, tx_future, ocr, min_timeout):
+    def _solve_text(self, prov, model, key, tx_future, ocr, min_timeout, max_timeout=None, max_retries=None):
         text = None
         if tx_future is not None:
             try:
-                reading = tx_future.result(timeout=22)
+                reading = tx_future.result(timeout=min(22.0, max_timeout) if max_timeout is not None else 22)
                 text = reading.text if reading else None
             except Exception:
                 text = None
@@ -172,7 +199,7 @@ class Solver:
             raise RuntimeError(f"{prov}/{model}: stopped")
         return self._call(
             prov, key, model, [{"role": "user", "content": f"{TEXT_PROMPT_HEAD}\n\n{text}"}],
-            min_timeout=min_timeout,
+            min_timeout=min_timeout, max_timeout=max_timeout, max_retries=max_retries,
         )
 
     def _note_limit(self, future):
@@ -254,26 +281,45 @@ class Solver:
             return {f"{p}/{m}": 0.5 for p, m, _k in texts}
         return {}
 
-    def _submit_requests(self, pool, usable, img, keys, race, min_timeout):
+    def _submit_requests(self, pool, usable, img, keys, race, min_timeout, fast_req_timeout=None):
         vision = [t for t in usable if t[2] == "vision"]
         texts = [t for t in usable if t[2] == "text"]
         cloud_vision = [t for t in vision if t[0] != "ollama"]
         readers = {f"{p}/{m}" for p, m, _k in vision}
         fut_name = {}
+        max_retries = 0 if (race and fast_req_timeout is not None) else None
 
         def submit(name, fn, *args, **kwargs):
             f = pool.submit(fn, *args, **kwargs)
             f.add_done_callback(self._note_limit)
             fut_name[f] = name
 
-        image_url = to_data_url(img) if cloud_vision else None
-        small_url = to_data_url(img, 1536, 0) if len(vision) > len(cloud_vision) else None
+        has_ollama = len(vision) > len(cloud_vision)
+        if race:
+            fast_url = to_fast_data_url(img) if vision else None
+            image_url, small_url = (fast_url if cloud_vision else None), (fast_url if has_ollama else None)
+        else:
+            # Encode compact JPEG (<=1024px) for Ollama concurrently with lossless PNG for cloud vision.
+            small_fut = pool.submit(to_fast_data_url, img) if has_ollama else None
+            image_url = to_data_url(img) if cloud_vision else None
+            small_url = small_fut.result() if small_fut is not None else None
+
         for prov, model, _ in vision:
             data = small_url if prov == "ollama" else image_url
-            submit(f"{prov}/{model}", self._call, prov, keys[prov], model, [{"role": "user", "content": [
-                {"type": "text", "text": VISION_PROMPT},
-                {"type": "image_url", "image_url": {"url": data}},
-            ]}], min_timeout=min_timeout)
+            submit(
+                f"{prov}/{model}",
+                self._call,
+                prov,
+                keys[prov],
+                model,
+                [{"role": "user", "content": [
+                    {"type": "text", "text": VISION_PROMPT},
+                    {"type": "image_url", "image_url": {"url": data}},
+                ]}],
+                min_timeout=min_timeout,
+                max_timeout=fast_req_timeout,
+                max_retries=max_retries,
+            )
 
         tx_future = None
         if vision and (texts or not race):
@@ -282,14 +328,28 @@ class Solver:
                     return 1 if "3.5" in t[1] else 0
                 return 2 if t[0] == "groq" else 3
 
+            def _tx_call(*a, **kw):
+                return self._call(*a, max_timeout=fast_req_timeout, max_retries=max_retries, **kw)
+
             tx_list = sorted(cloud_vision, key=_rank) or vision
             tx_future = pool.submit(
-                transcribe, keys, tx_list, image_url or small_url, self.cooldown, check=not race, llm=self._call
+                transcribe, keys, tx_list, image_url or small_url, self.cooldown, check=not race, llm=_tx_call
             )
 
         ocr = Once(lambda: self.ocr_reader(img))
         for prov, model, _ in texts:
-            submit(f"{prov}/{model}", self._solve_text, prov, model, keys[prov], tx_future, ocr, min_timeout)
+            submit(
+                f"{prov}/{model}",
+                self._solve_text,
+                prov,
+                model,
+                keys[prov],
+                tx_future,
+                ocr,
+                min_timeout,
+                fast_req_timeout,
+                max_retries,
+            )
 
         return fut_name, tx_future, image_url, readers, texts, cloud_vision
 
@@ -496,22 +556,27 @@ class Solver:
             self.running.clear()
             return
 
-        deadline = STRICT_DEADLINE if strict else (HARD_DEADLINE if race else ACCURATE_DEADLINE)
+        req_timeout = fast_timeout() if race else None
+        deadline = STRICT_DEADLINE if strict else (
+            min(float(HARD_DEADLINE), max(FAST_DEADLINE, req_timeout or FAST_DEADLINE)) if race else ACCURATE_DEADLINE
+        )
         min_timeout = STRICT_DEADLINE if strict else 0
         t_run = time.time()
         self.q.put(("answer", "…"))
         self.q.put(("confidence", None))
         self.q.put(("status", "Asking AI..."))
 
-        # one worker per model + one for transcription, so nothing waits in a queue
-        pool = ThreadPoolExecutor(max_workers=len(usable) + 1)
+        pool = self._get_pool(len(usable) + 1)
         fut_name, tx_future, image_url, readers, texts, cloud_vision = self._submit_requests(
-            pool, usable, img, keys, race, min_timeout,
+            pool, usable, img, keys, race, min_timeout, req_timeout,
         )
         answers, raw, lat, early_top, winner = self._collect_answers(
             fut_name, tx_future, readers, texts, race, strict, deadline, any(t[0] == "ollama" for t in usable), t_run,
         )
-        pool.shutdown(wait=False, cancel_futures=True)
+        for f in fut_name:
+            f.cancel()
+        if tx_future is not None:
+            tx_future.cancel()
 
         if not self.running.is_set():
             self.q.put(("answer", "—"))
@@ -575,3 +640,11 @@ class Solver:
         self.q.put(("status", "Done." + note))
         if o["sound"]:
             self.sound("ok")
+
+    async def capture_async(self, region=None):
+        """Non-blocking asyncio screen capture via asyncio.to_thread."""
+        return await asyncio.to_thread(self.capture, region)
+
+    async def solve_once_async(self, skip_if_unchanged: bool = False) -> None:
+        """Non-blocking asyncio wrapper executing the pipeline via asyncio.to_thread."""
+        await asyncio.to_thread(self.solve_once, skip_if_unchanged)

@@ -1,4 +1,5 @@
 """Tkinter front end. It never calls an AI API for answers: that is the Solver's job."""
+import os
 import queue
 import re
 import threading
@@ -12,6 +13,7 @@ from autoquiz.capture.ocr import HAS_OCR, HAS_PYTESS
 from autoquiz.capture.screen import grab
 from autoquiz.core.config import (
     CAPTURE_MODES,
+    CAPTURE_SETTLE_DELAY,
     CLOUD_PROVIDERS,
     DEFAULT_HOTKEY,
     MODELS,
@@ -59,6 +61,9 @@ class App:
 
         pick_fonts(root)
         self.cfg = load_cfg()
+        ollama_host = (self.cfg.get("ollama_host") or "").strip()
+        if ollama_host:
+            os.environ.setdefault("OLLAMA_HOST", ollama_host)
         self.secrets = SecretStore(self.cfg, system_backend())
         if self.secrets.migrate([PROVIDERS[p]["cfg"] for p in CLOUD_PROVIDERS]):
             save_cfg(self.cfg)
@@ -97,7 +102,11 @@ class App:
         threading.Thread(target=self._bg_refresh, daemon=True).start()
 
     def _on_close(self):
-        self.solver.running.clear()
+        close = getattr(self.solver, "close", None)
+        if callable(close):
+            close()
+        else:
+            self.solver.running.clear()
         if self._hotkey_ref is not None:
             try:
                 keyboard.remove_hotkey(self._hotkey_ref)
@@ -180,11 +189,17 @@ class App:
                 self.log(f"Ollama failed to load model: {e}")
         self.q.put(("keys", None))
 
+    def _warm_cloud(self, keys=None):
+        """Warm up TLS/HTTP connections to allowed cloud providers; sends no content."""
+        allowed = self.allowed()
+        for provider in CLOUD_PROVIDERS:
+            has_key = keys.get(provider) if keys is not None else self.get_key(provider)
+            if provider in allowed and has_key:
+                registry.get(provider).health_check()
+
     def _bg_refresh(self):
         """Warm up connections to allowed providers (no content is sent) and watch local models."""
-        for provider in CLOUD_PROVIDERS:
-            if provider in self.allowed() and self.get_key(provider):
-                registry.get(provider).health_check()
+        self._warm_cloud()
         while True:
             time.sleep(20)
             t = self.solver.ollama_target(fresh=True)
@@ -520,6 +535,11 @@ class App:
         save_cfg(self.cfg)
         self._refresh_key_label()
         self.solver.cooldown.clear()
+        threading.Thread(
+            target=self._warm_cloud,
+            args=({p: self.get_key(p) for p in CLOUD_PROVIDERS},),
+            daemon=True,
+        ).start()
         if secure:
             self.log("Keys saved in the system credential store.")
         elif self.secrets.secure:
@@ -621,7 +641,7 @@ class App:
 
         self.root.after(0, _hide)
         ev.wait(0.5)
-        time.sleep(0.15)  # let the screen repaint without this app
+        time.sleep(CAPTURE_SETTLE_DELAY)  # let the screen repaint without this app
         try:
             return grab(region)
         finally:

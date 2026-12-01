@@ -29,9 +29,42 @@ def test_config_roundtrip_and_damage(tmp_path):
     assert load_cfg(path) == {}
     save_cfg({"a": 1}, path)
     assert load_cfg(path) == {"a": 1}
+    save_cfg({"roi": [0.1, 0.2, 0.9, 0.8]}, path)
+    assert load_cfg(path)["region"] == [0.1, 0.2, 0.9, 0.8]
+    save_cfg({"roi": {"left": 10, "top": 20, "width": 300, "height": 200}}, path)
+    assert load_cfg(path)["region"] == {"left": 10, "top": 20, "width": 300, "height": 200}
     for bad in ("{", "[1]"):
         (tmp_path / "c.json").write_text(bad)
         assert load_cfg(path) == {}
+
+
+def test_dotenv_fast_timeout_and_dpi_region_helpers(monkeypatch, tmp_path):
+    from autoquiz.capture.screen import get_dpi_scale, normalize_region_rect
+    from autoquiz.core.config import fast_timeout, load_dotenv, normalize_ollama_base, ollama_base
+
+    assert load_dotenv(str(tmp_path / "missing.env")) == {}
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        '# comment\nOLLAMA_HOST="http://localhost:11435/"\nexport AUTOQUIZ_FAST_TIMEOUT=4.5 # clamp check\nOS_WIN=from_dotenv\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("OS_WIN", "from_os")
+    monkeypatch.delenv("OLLAMA_HOST", raising=False)
+    monkeypatch.delenv("AUTOQUIZ_FAST_TIMEOUT", raising=False)
+    loaded = load_dotenv(str(env_file))
+    assert loaded["OLLAMA_HOST"] == "http://localhost:11435/"
+    assert ollama_base() == "http://localhost:11435"
+    assert normalize_ollama_base("192.168.1.2:11434/") == "http://192.168.1.2:11434"
+    assert fast_timeout() == 4.5
+    monkeypatch.setenv("AUTOQUIZ_FAST_TIMEOUT", "not-a-float")
+    assert fast_timeout() == 5.0
+    import os
+    assert os.environ["OS_WIN"] == "from_os"
+    assert get_dpi_scale((1280, 720), (1920, 1080)) == (1.5, 1.5)
+    mon = {"left": 0, "top": 0, "width": 1920, "height": 1080}
+    assert normalize_region_rect([0.25, 0.5, 0.75, 1.0], mon) == {"left": 480, "top": 540, "width": 960, "height": 540}
+    assert normalize_region_rect([100, 100, 500, 400], mon, (1.5, 1.5)) == {"left": 150, "top": 150, "width": 600, "height": 450}
+    assert normalize_region_rect({"left": 100, "top": 50, "width": 400, "height": 300}, mon) == {"left": 100, "top": 50, "width": 400, "height": 300}
 
 
 def test_keys_move_out_of_the_config():
