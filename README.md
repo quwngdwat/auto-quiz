@@ -205,20 +205,32 @@ $$\text{multiplier} = \text{clamp}\left(0.4 + 1.2 \times \frac{\text{good} + 1}{
 
 ---
 
-## Testing
+## Testing & Benchmark V2
 
 ```bash
-py -m pip install -e ".[dev]"
+py -m pip install -e ".[dev,ocr]"
 py -m pytest --cov
 ruff check .
 mypy
 ```
 
-The tests use fake providers: no API keys or network.
+Run the reproducible **Benchmark V2** evaluation (`single`, `majority`, `weighted`, `dynamic`, `full` + separate image benchmark) offline with deterministic mocks or explicitly against live APIs:
+
+```bash
+# Offline deterministic mock run (no API keys required; validates pipeline & metrics only)
+python -m benchmarks.runner --dataset benchmarks/datasets/v2 --strategy all --seed 42 --mock --include-image
+
+# Live provider benchmark (explicit opt-in; requires provider keys in environment)
+python -m benchmarks.runner --dataset benchmarks/datasets/v2 --strategy weighted --seed 42 --live
+```
+
+- **Dataset (`benchmarks/datasets/v2`):** 211 verified questions (181 text across `mathematics`, `programming`, `database`, `networking`, `general_knowledge` + 30 rendered PNG `image_based` questions) with SHA-256 manifest verification and stratified 60/20/20 `train`/`validation`/`test` splits.
+- **Metrics & Reports:** Outputs `benchmark_results.json`, `benchmark_summary.md`, `benchmark_comparison.csv`, and `benchmark_metadata.json` covering classification, validation-calibrated Brier/ECE, monotonic latency percentiles, unknown-safe token costs, McNemar p-values, and 95% bootstrap CIs.
+- **Note:** Mock simulation numbers must never be treated as real model accuracy; no live provider benchmark results are published yet.
 
 ## Documentation
 
-[Architecture](docs/ARCHITECTURE.md) • [Benchmark](docs/BENCHMARK.md) • [Threat model](docs/THREAT_MODEL.md) • [Changelog](CHANGELOG.md)
+[Architecture](docs/ARCHITECTURE.md) • [Benchmark V2](docs/BENCHMARK_V2.md) • [Methodology](docs/BENCHMARK_METHODOLOGY.md) • [V2 Audit](docs/BENCHMARK_V2_AUDIT.md) • [Threat model](docs/THREAT_MODEL.md) • [Changelog](CHANGELOG.md)
 
 ---
 
