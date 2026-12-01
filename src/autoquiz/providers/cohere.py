@@ -17,5 +17,15 @@ class CohereProvider(ChatProvider):
 
     def extract(self, data: dict[str, Any]) -> tuple[str, bool]:
         blocks = (data.get("message") or {}).get("content") or []
+        if isinstance(blocks, str):
+            return blocks, data.get("finish_reason") == "MAX_TOKENS"
         text = "".join(b.get("text", "") for b in blocks if b.get("type", "text") == "text")
         return text, data.get("finish_reason") == "MAX_TOKENS"
+
+    def extract_usage(self, data: dict[str, Any]) -> tuple[int | None, int | None]:
+        tokens = ((data.get("usage") or {}).get("tokens")) or {}
+        if not isinstance(tokens, dict):
+            return None, None
+        inp = tokens.get("input_tokens")
+        out = tokens.get("output_tokens")
+        return (int(inp) if isinstance(inp, int) else None, int(out) if isinstance(out, int) else None)

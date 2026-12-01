@@ -63,6 +63,8 @@ class GenerateResult:
     name: str
     text: str
     seconds: float
+    input_tokens: int | None = None
+    output_tokens: int | None = None
 
 
 class AIProvider(ABC):
@@ -111,8 +113,17 @@ class ChatProvider(AIProvider):
 
     def extract(self, data: dict[str, Any]) -> tuple[str, bool]:
         """-> (text, was cut off)"""
-        choice = (data.get("choices") or [{}])[0]
+        choice = (data.get("choices") or [{}])[0] or {}
         return (choice.get("message") or {}).get("content") or "", choice.get("finish_reason") == "length"
+
+    def extract_usage(self, data: dict[str, Any]) -> tuple[int | None, int | None]:
+        """-> (input_tokens, output_tokens) when reported by the provider, else (None, None)."""
+        usage = data.get("usage")
+        if not isinstance(usage, dict):
+            return None, None
+        inp = usage.get("prompt_tokens")
+        out = usage.get("completion_tokens")
+        return (int(inp) if isinstance(inp, int) else None, int(out) if isinstance(out, int) else None)
 
     def connection_error(self, name: str) -> Exception:
         return RuntimeError(f"{name}: network connection error")
@@ -189,7 +200,7 @@ class ChatProvider(AIProvider):
 
     def generate(self, request: GenerateRequest) -> GenerateResult:
         name = f"{self.id}/{request.model}"
-        started = time.time()
+        started = time.monotonic()
         body = self.build_body(request)
         response = self._post(request, name, body)
         if response.status_code == 400 and self.adjust_after_400(response, body):
@@ -199,14 +210,17 @@ class ChatProvider(AIProvider):
             raise error
         if response.status_code != 200:
             raise RuntimeError(redact(f"{name}: HTTP {response.status_code} {response.text[:120]}", (request.key,)))
-        text, cut = self.extract(response.json())
+        payload = response.json()
+        text, cut = self.extract(payload)
+        in_tok, out_tok = self.extract_usage(payload)
+        elapsed = time.monotonic() - started
         if cut:  # half a transcript or half an answer misleads the vote
             raise RuntimeError(f"{name}: ran out of tokens, cut-off reply ignored")
         if request.raw:
-            return GenerateResult(name, strip_thinking(text), time.time() - started)
+            return GenerateResult(name, strip_thinking(text), elapsed, in_tok, out_tok)
         if not (text or "").strip():
             raise RuntimeError(f"{name}: empty or blocked response")
         answer = parse_answer(text)
         if not answer:
             raise RuntimeError(f"{name}: no clear final answer in the reply")
-        return GenerateResult(name, answer, time.time() - started)
+        return GenerateResult(name, answer, elapsed, in_tok, out_tok)
