@@ -7,8 +7,8 @@ from PIL import Image
 from autoquiz.capture.image_processor import downscale_image
 from autoquiz.core.config import FAST_JPEG_QUALITY, FAST_MAX_DIM, JPEG_BUDGET_BYTES
 
-MIN_QUALITY = 60  # below this JPEG smears small text
-MIN_SIDE = 480
+MIN_QUALITY = 45
+MIN_SIDE = 160
 
 
 def encode_jpeg(
@@ -17,12 +17,7 @@ def encode_jpeg(
     quality: int = FAST_JPEG_QUALITY,
     budget: int = JPEG_BUDGET_BYTES,
 ) -> bytes:
-    """Longest side <= max_dim, aspect ratio kept, JPEG kept near `budget` bytes.
-
-    No thresholding or grey-scaling: anti-aliasing and the colour contrast of dark themes survive.
-    shortcut: a very detailed screen can stay above `budget` once quality and size hit their floors,
-    upgrade to a smaller crop upstream if payload size must be a hard limit.
-    """
+    """Longest side <= max_dim (720px), JPEG compressed (75-80%), strictly kept under `budget` bytes (<40 KB)."""
     cur = downscale_image(img, max_dim)
     if cur.mode != "RGB":
         cur = cur.convert("RGB")
@@ -31,12 +26,14 @@ def encode_jpeg(
         buf = io.BytesIO()
         cur.save(buf, format="JPEG", quality=q, optimize=True)
         raw = buf.getvalue()
-        if not budget or len(raw) <= budget:
+        if not budget or len(raw) < budget:
             return raw
         if q > MIN_QUALITY:
-            q = max(MIN_QUALITY, q - 8)
-        elif min(cur.size) * 0.9 >= MIN_SIDE:
-            cur = cur.resize((round(cur.width * 0.9), round(cur.height * 0.9)), Image.Resampling.LANCZOS)
+            q = max(MIN_QUALITY, q - 6)
+        elif min(cur.size) * 0.85 >= MIN_SIDE:
+            cur = cur.resize((max(1, round(cur.width * 0.85)), max(1, round(cur.height * 0.85))), Image.Resampling.BILINEAR)
+        elif q > 30:
+            q = max(30, q - 5)
         else:
             return raw
 

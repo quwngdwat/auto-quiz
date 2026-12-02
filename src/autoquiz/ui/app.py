@@ -142,6 +142,8 @@ class App:
         ]
         save_cfg(self.cfg)
         self.solver.cache.clear()
+        if hasattr(self.solver, "phash_cache"):
+            self.solver.phash_cache.clear()
         if self.solver.running.is_set():
             self.solver.running.clear()
             self.log("Privacy settings changed: stopped the running request.")

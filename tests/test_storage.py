@@ -199,3 +199,38 @@ def test_metrics(tmp_path):
     again.clear()
     assert Metrics(path).data == {}
     Metrics(str(tmp_path / "no" / "dir")).save()
+
+
+def test_perceptual_hash_cache_matches_over_98_percent_without_ttl():
+    import io
+
+    from PIL import Image, ImageDraw
+
+    from autoquiz.storage.cache import PerceptualCache, compute_phash, phash_similarity
+
+    base = Image.open("benchmarks/images/fc_001_loop_sum.png").convert("RGB")
+    other = Image.open("benchmarks/images/fc_002_branching.png").convert("RGB")
+    buf = io.BytesIO()
+    base.save(buf, format="JPEG", quality=78)
+    recompressed = Image.open(buf).convert("RGB")
+    with_cursor = base.copy()
+    ImageDraw.Draw(with_cursor).line((700, 150, 700, 175), fill=(0, 0, 0), width=2)
+
+    h_base = compute_phash(base)
+    assert phash_similarity(h_base, compute_phash(recompressed)) > 0.98
+    assert phash_similarity(h_base, compute_phash(with_cursor)) > 0.98
+    assert phash_similarity(h_base, compute_phash(other)) < 0.98
+
+    pcache = PerceptualCache(similarity_threshold=0.98, max_entries=2)
+    eid = pcache.put(("Auto", "v1", ("gemini",)), h_base, {"answer": "C"})
+    assert pcache.get(("Auto", "v1", ("groq",)), compute_phash(recompressed)) is None
+    assert pcache.get(("Auto", "v1", ("gemini",)), compute_phash(other)) is None
+    hit = pcache.get(("Auto", "v1", ("gemini",)), compute_phash(with_cursor))
+    assert hit is not None and hit[0] == eid and hit[1] == {"answer": "C"} and hit[2] > 0.98
+
+    pcache.put(("Auto", "v1", ("gemini",)), compute_phash(other), {"answer": "A"})
+    pcache.put(("Auto", "v1", ("gemini",)), h_base ^ 0xFF, {"answer": "D"})
+    assert len(pcache) == 2
+    pcache.invalidate(eid)
+    pcache.clear()
+    assert len(pcache) == 0

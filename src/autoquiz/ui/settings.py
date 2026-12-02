@@ -130,6 +130,8 @@ def delete_all(app):
         app.history.clear()
         app.solver.metrics.clear()
         app.solver.cache.clear()
+        if hasattr(app.solver, "phash_cache"):
+            app.solver.phash_cache.clear()
         app.solver.last = None
         load_dynamic_weights([])
         app.log("History and statistics deleted.")

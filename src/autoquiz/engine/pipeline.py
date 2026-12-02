@@ -35,7 +35,7 @@ from autoquiz.engine.voting import confidence_score, early_stop, tally, wt
 from autoquiz.pipeline import execute_hybrid_pipeline, run_sync
 from autoquiz.providers.ollama_models import ollama_kind, ollama_models, ollama_rank
 from autoquiz.providers.registry import call_llm
-from autoquiz.storage.cache import TTLCache
+from autoquiz.storage.cache import PerceptualCache, TTLCache, compute_phash
 from autoquiz.storage.history_store import HistoryStore
 from autoquiz.storage.metrics import Metrics
 from autoquiz.triage import run_fast_ocr_triage
@@ -73,11 +73,12 @@ class Solver:
 
     def __init__(self, capture: Callable, history=None, metrics=None, cache=None, llm=call_llm,
                  events=None, sound=lambda kind: None, list_local_models=ollama_models,
-                 ocr_reader=ocr_fallback, has_ocr=HAS_OCR, preferred_local="", hybrid=False):
+                 ocr_reader=ocr_fallback, has_ocr=HAS_OCR, preferred_local="", hybrid=False, phash_cache=None):
         self.capture = capture
         self.history = history if history is not None else HistoryStore()
         self.metrics = metrics if metrics is not None else Metrics()
         self.cache = cache if cache is not None else TTLCache()
+        self.phash_cache = phash_cache if phash_cache is not None else PerceptualCache()
         self.llm = llm
         self.q = events if events is not None else queue.Queue()
         self.sound = sound
@@ -90,6 +91,7 @@ class Solver:
         self.opts: dict = {}
         self.last = None
         self._cache_key = None
+        self._phash_entry_id: int | None = None
         self._loop_key = None
         self._ol_names: list[str] = []
         self._secrets: tuple[str, ...] = ()
@@ -169,6 +171,9 @@ class Solver:
         if not ok:
             if self._cache_key:
                 self.cache.invalidate(self._cache_key)
+            if self._phash_entry_id is not None:
+                self.phash_cache.invalidate(self._phash_entry_id)
+                self._phash_entry_id = None
             self._loop_key = None
         if not self.history.enabled:
             self.log("History is disabled; grade was not saved.")
@@ -521,7 +526,7 @@ class Solver:
         self.log("Votes: " + ", ".join(f"{k}={v:g}" for k, v in score.most_common()))
         return winner, note, top, agree, keys_by_model, doubtful, tied, conf
 
-    def _solve_hybrid(self, img, keys, t_run, cache_key) -> bool:
+    def _solve_hybrid(self, img, keys, t_run, cache_key, phash_scope=None, img_phash=None) -> bool:
         """-> True when the hybrid pipeline produced the answer; False hands over to the classic race."""
         async def call(prov, key, model, messages, **kw):
             stop = kw.pop("cancelled", None)
@@ -548,16 +553,21 @@ class Solver:
             "final": res.answer, "answers": {res.provider: res.answer}, "latency": {res.provider: round(res.latency_ms / 1000, 2)},
             "confidence": conf,
         }
-        self._publish(rec, res.answer, conf, f" Confidence: {conf}% (fastest mode, {res.path} path)", cache_key, cache_it=False)
+        self._publish(
+            rec, res.answer, conf, f" Confidence: {conf}% (fastest mode, {res.path} path)",
+            cache_key, cache_it=False, phash_scope=phash_scope, img_phash=img_phash, cache_phash=True,
+        )
         return True
 
-    def _publish(self, rec, winner, conf, note, cache_key, cache_it):
+    def _publish(self, rec, winner, conf, note, cache_key, cache_it, phash_scope=None, img_phash=None, cache_phash=False):
         self.history.append(rec)
         self.metrics.save()
         self.last = rec
         self._loop_key = cache_key
         if cache_it:
             self.cache.put(cache_key, {"note": note, "rec": rec})
+        if cache_phash and phash_scope is not None and img_phash is not None:
+            self._phash_entry_id = self.phash_cache.put(phash_scope, img_phash, {"note": note, "rec": rec})
         self.q.put(("answer", winner))
         self.q.put(("confidence", conf))
         self.q.put(("status", "Done." + note))
@@ -571,21 +581,29 @@ class Solver:
         race, strict = o["mode"] == MODES[0], o["mode"] == MODES[2]
         img = self.capture(o["region"])
 
-        cache_key = (
-            hashlib.sha256(img.tobytes()).hexdigest(), img.size, o["model"], PROMPT_VERSION,
-            tuple(sorted(p for p, v in keys.items() if v)),
-        )
+        phash_scope = (o["model"], PROMPT_VERSION, tuple(sorted(p for p, v in keys.items() if v)))
+        cache_key = (hashlib.sha256(img.tobytes()).hexdigest(), img.size, *phash_scope)
         if skip_if_unchanged and cache_key == self._loop_key:
             return
         self.last = None
         self._cache_key = cache_key
+        self._phash_entry_id = None
 
         hit = None if strict else self.cache.get(cache_key)
+        hit_suffix = " · from cache (same screen)"
+        img_phash = None
+        if not strict and hit is None:
+            img_phash = compute_phash(img)
+            phit = self.phash_cache.get(phash_scope, img_phash)
+            if phit is not None:
+                entry_id, hit, sim = phit
+                self._phash_entry_id = entry_id
+                hit_suffix = f" · from pHash cache ({sim * 100:.1f}% similar)"
         if hit:
             self._loop_key = cache_key
             self.q.put(("answer", hit["rec"]["final"]))
             self.q.put(("confidence", hit["rec"].get("confidence")))
-            self.q.put(("status", "Done." + hit["note"] + " · from cache (same screen)"))
+            self.q.put(("status", "Done." + hit["note"] + hit_suffix))
             self.last = {**hit["rec"], "latency": {}, "mode": o["mode"],
                          "t": time.strftime("%Y-%m-%d %H:%M:%S"), "secs": 0}
             for name in hit["rec"]["answers"]:
@@ -615,7 +633,9 @@ class Solver:
         self.q.put(("confidence", None))
         self.q.put(("status", "Asking AI..."))
 
-        if race and self.hybrid and MODELS[o["model"]] is None and self._solve_hybrid(img, keys, t_run, cache_key):
+        if race and self.hybrid and MODELS[o["model"]] is None and self._solve_hybrid(
+            img, keys, t_run, cache_key, phash_scope=phash_scope, img_phash=img_phash,
+        ):
             return
 
         pool = self._get_pool(len(usable) + 1)
@@ -681,7 +701,13 @@ class Solver:
             rec["confidence"] = conf
         if top is not None:
             rec["final_key"], rec["keys"] = top, keys_by_model
-        self._publish(rec, winner, conf, note, cache_key, cache_it=not race and agree >= 2 and not doubtful and not tied)
+        self._publish(
+            rec, winner, conf, note, cache_key,
+            cache_it=not race and agree >= 2 and not doubtful and not tied,
+            phash_scope=phash_scope,
+            img_phash=img_phash,
+            cache_phash=not strict and not doubtful and not tied and (agree >= 2 or race),
+        )
 
     async def capture_async(self, region=None):
         """Non-blocking asyncio screen capture via asyncio.to_thread."""

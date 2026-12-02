@@ -19,6 +19,8 @@ VISION_PROMPT = (
     "There is a question on the screen. "
     + READING_RULES + NOTATION_RULES +
     "If there is a data table: check every row carefully before choosing. "
+    "If there is a flowchart or algorithm diagram: perform a dry-run execution trace step by step along every arrow "
+    "(Start/End nodes, processing boxes, and True/False or Yes/No branches/loops) before choosing. "
     "Reply with EXACTLY ONE LINE and nothing else.\n"
     "Multiple choice (numbers 1, 2, 3, 4... match A, B, C, D...): 'ANSWER: Number) Exact_text_of_the_choice', "
     "for example 'ANSWER: 3) Tokyo' or 'ANSWER: 2) H₂O'.\n"

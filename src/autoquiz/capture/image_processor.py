@@ -4,7 +4,7 @@ from collections import Counter
 
 from PIL import Image, ImageChops
 
-from autoquiz.core.config import FAST_JPEG_QUALITY, FAST_MAX_DIM, MAX_IMAGE_CHARS
+from autoquiz.core.config import FAST_JPEG_QUALITY, FAST_MAX_DIM, JPEG_BUDGET_BYTES, MAX_IMAGE_CHARS
 
 
 def crop_quiz_region(img, pad=28, tol=12):
@@ -46,25 +46,32 @@ def downscale_image(img, max_dim=FAST_MAX_DIM):
     return img.resize((nw, nh), Image.Resampling.BILINEAR, reducing_gap=2.0)
 
 
-def to_fast_bytes(img, max_dim=FAST_MAX_DIM, quality=FAST_JPEG_QUALITY, limit=MAX_IMAGE_CHARS):
-    """Encode image strictly in memory as a downscaled JPEG byte payload."""
+def to_fast_bytes(img, max_dim=FAST_MAX_DIM, quality=FAST_JPEG_QUALITY, limit=MAX_IMAGE_CHARS, budget=JPEG_BUDGET_BYTES):
+    """Encode image strictly in memory as a downscaled JPEG byte payload (<40 KB when budget is set)."""
     cur = downscale_image(img, max_dim)
     if cur.mode != "RGB":
         cur = cur.convert("RGB")
     q = max(1, min(95, int(quality)))
     while True:
         buf = io.BytesIO()
-        cur.save(buf, format="JPEG", quality=q)
+        cur.save(buf, format="JPEG", quality=q, optimize=True)
         raw = buf.getvalue()
         b64_len = ((len(raw) + 2) // 3) * 4 + len("data:image/jpeg;base64,")
-        if not limit or b64_len <= limit or cur.width <= 200:
+        fits_budget = not budget or len(raw) < budget
+        fits_limit = not limit or b64_len <= limit
+        if fits_budget and fits_limit:
             return raw
-        cur = cur.resize((max(1, int(cur.width * 0.85)), max(1, int(cur.height * 0.85))), Image.Resampling.BILINEAR)
+        if q > 45:
+            q = max(45, q - 6)
+        elif min(cur.size) * 0.85 >= 160:
+            cur = cur.resize((max(1, round(cur.width * 0.85)), max(1, round(cur.height * 0.85))), Image.Resampling.BILINEAR)
+        else:
+            return raw
 
 
-def to_fast_data_url(img, max_dim=FAST_MAX_DIM, quality=FAST_JPEG_QUALITY, limit=MAX_IMAGE_CHARS):
-    """Fast JPEG data URL (<=1024px, quality 80-85) cutting Vision payload size & encode latency."""
-    raw = to_fast_bytes(img, max_dim=max_dim, quality=quality, limit=limit)
+def to_fast_data_url(img, max_dim=FAST_MAX_DIM, quality=FAST_JPEG_QUALITY, limit=MAX_IMAGE_CHARS, budget=JPEG_BUDGET_BYTES):
+    """Fast JPEG data URL (<=720px, quality 75-80%, <40 KB) cutting Vision payload size & latency."""
+    raw = to_fast_bytes(img, max_dim=max_dim, quality=quality, limit=limit, budget=budget)
     return f"data:image/jpeg;base64,{base64.b64encode(raw).decode('ascii')}"
 
 

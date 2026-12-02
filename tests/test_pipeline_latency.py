@@ -112,12 +112,27 @@ def test_real_tesseract_reads_a_question():
 
 # ---- image encoding -----------------------------------------------------------------------------------------
 def test_encode_jpeg_is_small_and_in_memory():
+    from autoquiz.capture.image_processor import to_fast_bytes
+
     img = Image.new("RGB", (1920, 1080), (24, 26, 30))  # dark theme
     ImageDraw.Draw(img).text((60, 60), "Question text on a dark page\nA. one\nB. two", fill=(230, 230, 230))
     raw = encode_jpeg(img)
     decoded = Image.open(__import__("io").BytesIO(raw))
     assert raw[:2] == b"\xff\xd8" and max(decoded.size) == 720 and len(raw) < 40_000
     assert decoded.size == (720, 405)  # aspect ratio kept
+
+    noisy = Image.effect_noise((1600, 900), 40).convert("RGB")
+    assert len(encode_jpeg(noisy)) < 40_000
+    assert len(to_fast_bytes(noisy)) < 40_000
+
+
+def test_prompts_require_flowchart_dry_run_trace():
+    from autoquiz.engine.prompts import FLOWCHART_VISION_PROMPT, VISION_PROMPT
+
+    assert "Dry-Run Execution Trace" in FLOWCHART_VISION_PROMPT
+    assert "arrow" in FLOWCHART_VISION_PROMPT.lower()
+    assert "dry-run execution trace" in VISION_PROMPT.lower()
+    assert "arrow" in VISION_PROMPT.lower()
 
 
 # ---- race ---------------------------------------------------------------------------------------------------

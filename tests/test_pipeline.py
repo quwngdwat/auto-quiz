@@ -278,3 +278,36 @@ def test_fast_mode_uses_jpeg_5s_timeout_and_async_solve(monkeypatch, tmp_path):
     assert seen
     assert all(mt == 5.0 and mr == 0 for _p, mt, mr, _u in seen)
     assert any(u and u.startswith("data:image/jpeg;base64,") for _p, _mt, _mr, u in seen)
+
+
+def test_phash_cache_hits_beyond_ttl_and_invalidates_on_wrong(llm):
+    from pathlib import Path
+
+    from PIL import Image, ImageDraw
+
+    img_dir = Path(__file__).resolve().parent.parent / "benchmarks" / "images"
+    fc1 = Image.open(img_dir / "fc_001_loop_sum.png").convert("RGB")
+    fc1_cursor = fc1.copy()
+    ImageDraw.Draw(fc1_cursor).line((700, 150, 700, 175), fill=(0, 0, 0), width=2)
+    fc2 = Image.open(img_dir / "fc_002_branching.png").convert("RGB")
+
+    cur_img = [fc1]
+    app = make_app()
+    app.capture = lambda _r: cur_img[0]
+    app.solve_once()
+    calls_after_first = len(llm)
+    assert calls_after_first > 0
+
+    # Simulate 10-minute TTLCache expiry + subtle cursor redraw -> pHash cache (>98%) still returns immediately
+    app.cache.clear()
+    cur_img[0] = fc1_cursor
+    app.solve_once()
+    assert len(llm) == calls_after_first
+    assert "from pHash cache" in outputs(app)["status"]
+
+    # Grading Wrong invalidates pHash cache entry; switching to a different image misses cache
+    assert app.mark(False) is True
+    assert len(app.phash_cache) == 0
+    cur_img[0] = fc2
+    app.solve_once()
+    assert len(llm) > calls_after_first
