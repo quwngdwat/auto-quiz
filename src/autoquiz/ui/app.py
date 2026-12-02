@@ -83,7 +83,7 @@ class App:
         self._hotkey_ref = None
         self.solver = Solver(
             capture=self._hide_and_grab, history=self.history, events=self.q, sound=sfx,
-            preferred_local=(self.cfg.get("ollama_model") or "").strip(),
+            preferred_local=(self.cfg.get("ollama_model") or "").strip(), hybrid=True,
         )
 
         self._style()

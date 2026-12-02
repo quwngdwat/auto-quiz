@@ -60,3 +60,19 @@ TRANSCRIBE_PROMPT = (
     "If there is code or SQL: copy it verbatim and keep line breaks. "
     "Only transcribe. Do not solve or comment."
 )
+
+FLOWCHART_VISION_PROMPT = """Role: Senior Computer Science & Logic Assessor.
+Task: Analyze the flowchart/diagram question in the image and determine the correct answer.
+Instructions:
+ * Structural Parsing: Identify start/end nodes, decision diamonds (True/False or Yes/No branches), processing boxes, and arrow flow directions (including loops).
+ * Dry-Run Execution Trace: Perform a step-by-step variable state trace following arrow connections from the Start node. Evaluate loop termination and branch conditions.
+ * Option Selection: Match final variable state against options (A, B, C, D).
+Output Format (STRICT JSON ONLY):
+{"answer": "A/B/C/D", "explanation": "Trace summary under 25 words"}
+If the question is not multiple choice, put the short answer in "answer". Keep math symbols and formulas unchanged."""
+
+FAST_TEXT_PROMPT = """Solve the multiple-choice question below. Look twice at negations (NOT, EXCEPT, FALSE, KHÔNG, SAI).
+The text was read from a screen by OCR and may contain small errors.
+Output Format (STRICT JSON ONLY):
+{"answer": "A/B/C/D", "explanation": "Reason under 25 words"}
+If the question needs a picture, flowchart or diagram that is not in the text, answer {"answer": "CANNOT", "explanation": "needs image"}."""

@@ -29,9 +29,17 @@ ACCURATE_DEADLINE = 20  # the question is read twice before text models start
 
 STRICT_DEADLINE = 35
 
-FAST_MAX_DIM = 1024
+FAST_MAX_DIM = 720
 
-FAST_JPEG_QUALITY = 82
+FAST_JPEG_QUALITY = 78
+
+JPEG_BUDGET_BYTES = 40_000  # target size of one Fast-mode image on the wire
+
+OCR_BUDGET = 0.08  # seconds the local OCR triage may take before the vision race starts
+
+FAST_PATH_TIMEOUT = 1.5  # seconds the text-only fast path gets before vision models join the race
+
+FAST_TEXT_TARGETS = [("groq", "openai/gpt-oss-20b", "text")]
 
 CAPTURE_SETTLE_DELAY = 0.06
 
@@ -152,6 +160,14 @@ def fast_timeout() -> float:
         return max(1.0, min(30.0, float(raw)))
     except ValueError:
         return FAST_TIMEOUT
+
+
+def ocr_budget() -> float:
+    """OCR triage budget in seconds (default 0.08); AUTOQUIZ_OCR_BUDGET tunes it for slower machines."""
+    try:
+        return max(0.02, min(2.0, float(os.environ.get("AUTOQUIZ_OCR_BUDGET", ""))))
+    except ValueError:
+        return OCR_BUDGET
 
 
 def normalize_ollama_base(host: str | None) -> str:

@@ -1,4 +1,6 @@
 """Adding a provider = one AIProvider subclass + one register() call."""
+import asyncio
+
 from autoquiz.core.config import PROVIDERS
 from autoquiz.providers.base import AIProvider, GenerateRequest
 from autoquiz.providers.cohere import CohereProvider
@@ -36,9 +38,16 @@ def call_llm(
     observer=None,
     max_timeout=None,
     max_retries=None,
+    json_reply=False,
 ):
     """-> (name, answer or raw text, seconds)"""
     result = get(provider).generate(
-        GenerateRequest(model, messages, key, raw, min_timeout, cancelled, observer, max_timeout, max_retries)
+        GenerateRequest(model, messages, key, raw, min_timeout, cancelled, observer, max_timeout, max_retries, json_reply)
     )
     return result.name, result.text, result.seconds
+
+
+async def acall_llm(provider, key, model, messages, **kwargs):
+    """call_llm without blocking the event loop. Cancelling the task stops the wait at once; pass `cancelled=`
+    so retries and backoff stop too (the request already on the wire still finishes in its thread)."""
+    return await asyncio.to_thread(call_llm, provider, key, model, messages, **kwargs)

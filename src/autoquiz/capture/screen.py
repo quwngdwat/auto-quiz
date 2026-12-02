@@ -5,6 +5,7 @@ import threading
 from PIL import Image
 
 from autoquiz.capture.image_processor import crop_quiz_region
+from autoquiz.image_utils import encode_jpeg
 
 _MSS_LOCAL = threading.local()
 _DPI_READY = False
@@ -144,3 +145,8 @@ def grab(region=None):
     if region:
         return _grab_with_target(region)
     return crop_quiz_region(grab_screen())
+
+
+def grab_jpeg(region=None) -> bytes:
+    """Capture and encode a Fast-mode JPEG (<=720px) entirely in memory."""
+    return encode_jpeg(grab(region))

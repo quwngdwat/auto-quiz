@@ -58,6 +58,7 @@ class GenerateRequest:
     observer: Callable[[str, str], None] | None = None  # (model name, event)
     max_timeout: float | None = None
     max_retries: int | None = None
+    json_reply: bool = False  # True: return the model's JSON text unparsed (reasoning stays on, unlike raw)
 
 
 @dataclass(frozen=True)
@@ -226,7 +227,7 @@ class ChatProvider(AIProvider):
         elapsed = time.monotonic() - started
         if cut:  # half a transcript or half an answer misleads the vote
             raise RuntimeError(f"{name}: ran out of tokens, cut-off reply ignored")
-        if request.raw:
+        if request.raw or request.json_reply:
             return GenerateResult(name, strip_thinking(text), elapsed, in_tok, out_tok)
         if not (text or "").strip():
             raise RuntimeError(f"{name}: empty or blocked response")

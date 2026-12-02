@@ -228,6 +228,17 @@ python -m benchmarks.runner --dataset benchmarks/datasets/v2 --strategy weighted
 - **Metrics & Reports:** Outputs `benchmark_results.json`, `benchmark_summary.md`, `benchmark_comparison.csv`, and `benchmark_metadata.json` covering classification, validation-calibrated Brier/ECE, monotonic latency percentiles, unknown-safe token costs, McNemar p-values, and 95% bootstrap CIs.
 - **Note:** Mock simulation numbers must never be treated as real model accuracy; no live provider benchmark results are published yet.
 
+### Flowchart benchmark and latency tests
+
+```bash
+python -m benchmarks.generate_benchmark_images   # redraws benchmarks/images/fc_00*.png (also done automatically when missing)
+python -m benchmarks.flowchart_evaluator --mock   # offline harness check (oracle provider, not real accuracy)
+python -m benchmarks.flowchart_evaluator          # live: needs GROQ_API_KEY and/or GEMINI_API_KEY
+py -m pytest tests/test_pipeline_latency.py       # OCR triage <80 ms, fast path <800 ms, cancellation <200 ms (mocked network)
+```
+
+The 5 questions (`benchmarks/datasets/flowchart_benchmark.json`) cover iteration, branching, Euclid GCD, array processing and nested loops; `tests/test_flowchart_benchmark.py` re-derives every answer key by running the algorithm.
+
 ## Documentation
 
 [Architecture](docs/ARCHITECTURE.md) • [Benchmark V2](docs/BENCHMARK_V2.md) • [Methodology](docs/BENCHMARK_METHODOLOGY.md) • [V2 Audit](docs/BENCHMARK_V2_AUDIT.md) • [Threat model](docs/THREAT_MODEL.md) • [Changelog](CHANGELOG.md)

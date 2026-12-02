@@ -32,11 +32,13 @@ from autoquiz.engine.prompts import TEXT_PROMPT_HEAD, TRANSCRIBE_PROMPT, VISION_
 from autoquiz.engine.stats import load_dynamic_weights
 from autoquiz.engine.transcription import is_doubtful, transcribe
 from autoquiz.engine.voting import confidence_score, early_stop, tally, wt
+from autoquiz.pipeline import execute_hybrid_pipeline, run_sync
 from autoquiz.providers.ollama_models import ollama_kind, ollama_models, ollama_rank
 from autoquiz.providers.registry import call_llm
 from autoquiz.storage.cache import TTLCache
 from autoquiz.storage.history_store import HistoryStore
 from autoquiz.storage.metrics import Metrics
+from autoquiz.triage import run_fast_ocr_triage
 
 PROMPT_VERSION = hashlib.sha256(
     (VISION_PROMPT + TEXT_PROMPT_HEAD + TRANSCRIBE_PROMPT).encode()
@@ -71,7 +73,7 @@ class Solver:
 
     def __init__(self, capture: Callable, history=None, metrics=None, cache=None, llm=call_llm,
                  events=None, sound=lambda kind: None, list_local_models=ollama_models,
-                 ocr_reader=ocr_fallback, has_ocr=HAS_OCR, preferred_local=""):
+                 ocr_reader=ocr_fallback, has_ocr=HAS_OCR, preferred_local="", hybrid=False):
         self.capture = capture
         self.history = history if history is not None else HistoryStore()
         self.metrics = metrics if metrics is not None else Metrics()
@@ -82,6 +84,7 @@ class Solver:
         self.list_local_models = list_local_models
         self.ocr_reader, self.has_ocr = ocr_reader, has_ocr
         self.preferred_local = preferred_local
+        self.hybrid = hybrid  # Fastest mode: OCR triage + async race first, the classic race as fallback
         self.running = threading.Event()
         self.cooldown: dict[str, float] = {}
         self.opts: dict = {}
@@ -112,7 +115,8 @@ class Solver:
     def _observe(self, name, event):
         self.metrics.add(name, event)
 
-    def _call(self, provider, key, model, messages, raw=False, min_timeout=0, max_timeout=None, max_retries=None):
+    def _call(self, provider, key, model, messages, raw=False, min_timeout=0, max_timeout=None, max_retries=None,
+              json_reply=False, stop=None):
         name = f"{provider}/{model}"
         self._secrets = tuple(dict.fromkeys((*self._secrets, key))) if len(key) >= 8 else self._secrets
         if not self.running.is_set():
@@ -120,9 +124,11 @@ class Solver:
         kw = {
             "raw": raw,
             "min_timeout": min_timeout,
-            "cancelled": lambda: not self.running.is_set(),
+            "cancelled": lambda: not self.running.is_set() or bool(stop and stop()),
             "observer": self._observe,
         }
+        if json_reply:
+            kw["json_reply"] = True
         if max_timeout is not None:
             kw["max_timeout"] = max_timeout
         if max_retries is not None:
@@ -515,6 +521,49 @@ class Solver:
         self.log("Votes: " + ", ".join(f"{k}={v:g}" for k, v in score.most_common()))
         return winner, note, top, agree, keys_by_model, doubtful, tied, conf
 
+    def _solve_hybrid(self, img, keys, t_run, cache_key) -> bool:
+        """-> True when the hybrid pipeline produced the answer; False hands over to the classic race."""
+        async def call(prov, key, model, messages, **kw):
+            stop = kw.pop("cancelled", None)
+            return await asyncio.to_thread(self._call, prov, key, model, messages, stop=stop, **kw)
+
+        try:
+            res = run_sync(execute_hybrid_pipeline(
+                img, keys, call=call, triage=run_fast_ocr_triage, cancelled=lambda: not self.running.is_set(),
+                cooldown=self.cooldown, local=self.ollama_target(),
+            ))
+        except Exception as e:
+            self.log(f"[hybrid error] {e}")
+            return False
+        for err in res.errors.values():
+            if isinstance(err, RateLimited):
+                self.cooldown[err.name] = time.time() + err.wait
+        if not res.ok or not self.running.is_set():
+            return False
+        k = vote_key(res.answer, {})
+        conf = confidence_score(Counter({k: wt(res.provider)}), [(res.provider, res.answer, k)], k)
+        self.log(f"{res.provider:<34} -> {res.answer}  ({res.latency_ms:.0f} ms, {res.path} path)  {res.explanation}")
+        rec = {
+            "t": time.strftime("%Y-%m-%d %H:%M:%S"), "secs": round(time.time() - t_run, 2), "mode": self.opts["mode"],
+            "final": res.answer, "answers": {res.provider: res.answer}, "latency": {res.provider: round(res.latency_ms / 1000, 2)},
+            "confidence": conf,
+        }
+        self._publish(rec, res.answer, conf, f" Confidence: {conf}% (fastest mode, {res.path} path)", cache_key, cache_it=False)
+        return True
+
+    def _publish(self, rec, winner, conf, note, cache_key, cache_it):
+        self.history.append(rec)
+        self.metrics.save()
+        self.last = rec
+        self._loop_key = cache_key
+        if cache_it:
+            self.cache.put(cache_key, {"note": note, "rec": rec})
+        self.q.put(("answer", winner))
+        self.q.put(("confidence", conf))
+        self.q.put(("status", "Done." + note))
+        if self.opts["sound"]:
+            self.sound("ok")
+
     def solve_once(self, skip_if_unchanged=False):
         o = self.opts
         allowed = o.get("allowed")
@@ -565,6 +614,9 @@ class Solver:
         self.q.put(("answer", "…"))
         self.q.put(("confidence", None))
         self.q.put(("status", "Asking AI..."))
+
+        if race and self.hybrid and MODELS[o["model"]] is None and self._solve_hybrid(img, keys, t_run, cache_key):
+            return
 
         pool = self._get_pool(len(usable) + 1)
         fut_name, tx_future, image_url, readers, texts, cloud_vision = self._submit_requests(
@@ -629,17 +681,7 @@ class Solver:
             rec["confidence"] = conf
         if top is not None:
             rec["final_key"], rec["keys"] = top, keys_by_model
-        self.history.append(rec)
-        self.metrics.save()
-        self.last = rec
-        self._loop_key = cache_key
-        if not race and agree >= 2 and not doubtful and not tied:
-            self.cache.put(cache_key, {"note": note, "rec": rec})
-        self.q.put(("answer", winner))
-        self.q.put(("confidence", conf))
-        self.q.put(("status", "Done." + note))
-        if o["sound"]:
-            self.sound("ok")
+        self._publish(rec, winner, conf, note, cache_key, cache_it=not race and agree >= 2 and not doubtful and not tied)
 
     async def capture_async(self, region=None):
         """Non-blocking asyncio screen capture via asyncio.to_thread."""

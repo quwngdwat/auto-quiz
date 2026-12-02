@@ -1,0 +1,80 @@
+[
+  {
+    "id": "fc_001",
+    "category": "iteration",
+    "image_ref": "images/fc_001_loop_sum.png",
+    "question_text": "What value does the flowchart print?",
+    "options": {"A": "21", "B": "10", "C": "15", "D": "5"},
+    "correct_answer": "C",
+    "execution_trace": [
+      "sum=0, i=1",
+      "i=1 <= 5: sum=1, i=2",
+      "i=2 <= 5: sum=3, i=3",
+      "i=3 <= 5: sum=6, i=4",
+      "i=4 <= 5: sum=10, i=5",
+      "i=5 <= 5: sum=15, i=6",
+      "i=6 > 5: exit loop, print 15"
+    ],
+    "expected_keywords": ["15", "loop"]
+  },
+  {
+    "id": "fc_002",
+    "category": "branching",
+    "image_ref": "images/fc_002_branching.png",
+    "question_text": "What does the flowchart print?",
+    "options": {"A": "SMALL", "B": "BIG", "C": "6", "D": "12"},
+    "correct_answer": "B",
+    "execution_trace": [
+      "n=12",
+      "12 mod 2 = 0 -> Yes: r = 12 / 2 = 6",
+      "r=6 > 5 -> Yes: print BIG"
+    ],
+    "expected_keywords": ["BIG", "6"]
+  },
+  {
+    "id": "fc_003",
+    "category": "math_algorithm",
+    "image_ref": "images/fc_003_euclid_gcd.png",
+    "question_text": "What value does the flowchart print?",
+    "options": {"A": "3", "B": "9", "C": "12", "D": "6"},
+    "correct_answer": "D",
+    "execution_trace": [
+      "a=48, b=18",
+      "b!=0: t=18, b=48 mod 18=12, a=18",
+      "b!=0: t=12, b=18 mod 12=6, a=12",
+      "b!=0: t=6, b=12 mod 6=0, a=6",
+      "b=0: exit loop, print a=6"
+    ],
+    "expected_keywords": ["6", "gcd"]
+  },
+  {
+    "id": "fc_004",
+    "category": "array_processing",
+    "image_ref": "images/fc_004_array_even_count.png",
+    "question_text": "What value does the flowchart print?",
+    "options": {"A": "3", "B": "2", "C": "4", "D": "5"},
+    "correct_answer": "A",
+    "execution_trace": [
+      "arr=[3,8,2,9,4], count=0, i=0",
+      "3 is odd; 8 is even: count=1; 2 is even: count=2; 9 is odd; 4 is even: count=3",
+      "i=5: exit loop, print 3"
+    ],
+    "expected_keywords": ["3", "even"]
+  },
+  {
+    "id": "fc_005",
+    "category": "nested_loops",
+    "image_ref": "images/fc_005_nested_loop.png",
+    "question_text": "What value does the flowchart print?",
+    "options": {"A": "3", "B": "6", "C": "9", "D": "12"},
+    "correct_answer": "B",
+    "execution_trace": [
+      "count=0, i=1",
+      "i=1: j=1 -> count=1",
+      "i=2: j=1,2 -> count=3",
+      "i=3: j=1,2,3 -> count=6",
+      "i=4 > 3: exit, print 6"
+    ],
+    "expected_keywords": ["6", "nested"]
+  }
+]
