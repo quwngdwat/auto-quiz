@@ -1,0 +1,15 @@
+title = "auto-quiz gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Synthetic non-secret test fixtures used only for redaction/identity unit tests"
+regexes = [
+  '''gsk_(?:canary_api_key_0123456789|test_key_0123456789|account_[AB]_0123456789abcdef|abcdefgh12345678|supersecret12345|abcdefghijklmnop)''',
+  '''sk-test-SECRET-0123456789abcdef''',
+  '''AIzaSyA1234567890abcdefg''',
+  '''sk-or-v1-abcdef123456''',
+  '''canary-hmac-key-0123456789''',
+  '''my-very-secret-key-123''',
+]
