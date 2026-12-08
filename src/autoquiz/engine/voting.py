@@ -5,18 +5,19 @@ from autoquiz.engine.normalization import vote_key
 
 DYN_MULT: dict[str, float] = {}
 
+
 def is_weak(name):
     """Models whose agreement alone should not settle a question."""
     provider, _, model = name.partition("/")
-    return provider in WEAK_PROVIDERS or (
-        provider == "ollama" and any(h in model.lower() for h in OLLAMA_WEAK_READERS)
-    )
+    return provider in WEAK_PROVIDERS or (provider == "ollama" and any(h in model.lower() for h in OLLAMA_WEAK_READERS))
+
 
 def wt(name):
     if name in WEIGHTS_LOCAL:
         return WEIGHTS_LOCAL[name]
     default = (0.3 if is_weak(name) else 0.6) if name.startswith("ollama/") else 1.0
     return WEIGHTS.get(name, default) * DYN_MULT.get(name, 1.0)
+
 
 def tally(answers, opts, scale=None):
     """answers = [(model, answer)] -> ([(model, answer, key)], weighted score per key).
@@ -26,6 +27,7 @@ def tally(answers, opts, scale=None):
     for n, _a, k in keyed:
         score[k] += wt(n) * (scale or {}).get(n, 1.0)
     return keyed, score
+
 
 def early_stop(answers, opts, pending, slow, scale=None, readers=None):
     """Return (key, reason) when waiting longer is unlikely to change the result, else None."""
@@ -43,10 +45,7 @@ def early_stop(answers, opts, pending, slow, scale=None, readers=None):
     independent = len(set(strong)) >= 2
     if len(strong) >= EARLY_STOP_AGREE and (independent or slow):
         return top, f"{len(strong)} models chose '{top}'"
-    remaining = sum(
-        wt(n) * scale.get(n, 1.0) for n in pending
-        if not n.startswith("ollama/") and not is_weak(n)
-    )
+    remaining = sum(wt(n) * scale.get(n, 1.0) for n in pending if not n.startswith("ollama/") and not is_weak(n))
     if lead > second + remaining and (independent or slow):
         return top, f"'{top}' leads {lead:g} to {second:g}, {remaining:g} points still pending"
     return None

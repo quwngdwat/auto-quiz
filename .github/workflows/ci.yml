@@ -13,23 +13,37 @@ jobs:
         os: [windows-latest, ubuntu-latest]
         python: ["3.10", "3.13"]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20  # a hung test must fail the job, not hold the runner
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "${{ matrix.python }}" }
+        with: { python-version: "${{ matrix.python }}", cache: pip }
       - run: python -m pip install -e ".[dev,ocr]"
+      - run: python -m compileall -q src benchmarks tests
       - run: ruff check .
       - run: mypy
-      - run: pytest --cov --cov-report=term-missing
+      - run: pytest --cov --cov-report=term-missing --cov-report=xml
+      - run: python -m benchmarks.runner --dataset benchmarks/datasets/v2 --strategy all --seed 42 --mock --include-image --out-dir mock-report
+      - run: python -m benchmarks.leakage benchmarks/datasets/v2
+      - run: python -m benchmarks.runner --dataset benchmarks/datasets/v2 --strategy research --seed 42 --mock --out-dir mock-report-research
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
+        with:
+          name: coverage-and-mock-report
+          path: |
+            coverage.xml
+            mock-report/
+          retention-days: 14
       - run: python -c "import autoquiz.ui.app"
         if: runner.os == 'Windows'
   security:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: actions/setup-python@v5
-        with: { python-version: "3.13" }
+        with: { python-version: "3.13", cache: pip }
       - run: python -m pip install -e ".[dev]"
       - run: bandit -r src -ll
       - run: pip-audit --skip-editable

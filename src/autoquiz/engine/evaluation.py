@@ -1,4 +1,5 @@
 """Offline comparison of aggregation methods. Everything fitted is fitted on the validation split only."""
+
 import math
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
@@ -103,8 +104,9 @@ def reliability(confidences: Sequence[float], correct: Sequence[bool]) -> list[t
     for b in range(BINS):
         rows = [(c, ok) for c, ok in zip(confidences, correct, strict=True) if min(BINS - 1, int(c * BINS)) == b]
         if rows:
-            out.append((f"{b / BINS:.1f}-{(b + 1) / BINS:.1f}", sum(c for c, _ in rows) / len(rows),
-                        sum(ok for _, ok in rows) / len(rows), len(rows)))
+            out.append(
+                (f"{b / BINS:.1f}-{(b + 1) / BINS:.1f}", sum(c for c, _ in rows) / len(rows), sum(ok for _, ok in rows) / len(rows), len(rows))
+            )
     return out
 
 
@@ -144,8 +146,7 @@ def mcnemar_p(a_correct: Sequence[bool], b_correct: Sequence[bool]) -> float:
     return min(1.0, 2 * tail)
 
 
-def summarize(items: Sequence[Item], decisions: Sequence[Decision], latency: Sequence[float],
-              cost: Sequence[float]) -> dict[str, float]:
+def summarize(items: Sequence[Item], decisions: Sequence[Decision], latency: Sequence[float], cost: Sequence[float]) -> dict[str, float]:
     n = len(items)
     answers = [i.answer for i in items]
     correct = [d.choice == a for d, a in zip(decisions, answers, strict=True)]
@@ -189,8 +190,7 @@ def compare(items: Sequence[Item], responses: Responses, target: float = 0.9) ->
         return [_decide(votes_for(responses, i.qid), weight) for i in split]
 
     fitted = run(validation, lambda m: learned[m])
-    table = fit_binning([d.confidence for d in fitted],
-                        [d.choice == i.answer for d, i in zip(fitted, validation, strict=True)])
+    table = fit_binning([d.confidence for d in fitted], [d.choice == i.answer for d, i in zip(fitted, validation, strict=True)])
 
     def calibrate(ds: Sequence[Decision]) -> list[Decision]:
         return [Decision(d.choice, apply_binning(table, d.confidence) if d.choice else 0.0) for d in ds]
@@ -202,16 +202,11 @@ def compare(items: Sequence[Item], responses: Responses, target: float = 0.9) ->
     for model in sorted(responses):
         rows = responses[model]
         p = model_accuracy(validation, rows)
-        methods[f"single: {model}"] = [
-            Decision(rows[i.qid].choice, p) if i.qid in rows and rows[i.qid].choice else Decision(None, 0.0)
-            for i in test
-        ]
+        methods[f"single: {model}"] = [Decision(rows[i.qid].choice, p) if i.qid in rows and rows[i.qid].choice else Decision(None, 0.0) for i in test]
     methods["majority voting"] = run(test, lambda m: 1.0)
     methods["weighted voting"] = run(test, wt)
     methods["weighted + calibration"] = calibrate(run(test, lambda m: learned[m]))
-    methods["weighted + abstention"] = [
-        d if d.confidence >= threshold else Decision(None, d.confidence) for d in run(test, wt)
-    ]
+    methods["weighted + abstention"] = [d if d.confidence >= threshold else Decision(None, d.confidence) for d in run(test, wt)]
 
     # the best single model is picked on validation, never on test
     best = max(sorted(responses), key=lambda m: model_accuracy(validation, responses[m]))
@@ -221,8 +216,9 @@ def compare(items: Sequence[Item], responses: Responses, target: float = 0.9) ->
     for name, decisions in methods.items():
         models = [name.removeprefix("single: ")] if name.startswith("single: ") else list(responses)
         rows_for = [[responses[m][i.qid] for m in models if i.qid in responses[m]] for i in test]
-        stats = summarize(test, decisions, [max((r.latency for r in rs), default=0.0) for rs in rows_for],
-                          [sum(r.cost for r in rs) for rs in rows_for])
+        stats = summarize(
+            test, decisions, [max((r.latency for r in rs), default=0.0) for rs in rows_for], [sum(r.cost for r in rs) for rs in rows_for]
+        )
         ok = [d.choice == i.answer for d, i in zip(decisions, test, strict=True)]
         stats["mcnemar_p_vs_best_single"] = mcnemar_p(ok, best_ok)
         results[name] = stats
@@ -240,18 +236,27 @@ def compare(items: Sequence[Item], responses: Responses, target: float = 0.9) ->
 
 
 def to_markdown(report: dict) -> str:
-    out = ["| Method | Accuracy | When answered | Abstain | Precision | Recall | F1 | Brier | ECE "
-           "| Latency s | Cost | p vs best single |", "|" + "---|" * 12]
+    out = [
+        "| Method | Accuracy | When answered | Abstain | Precision | Recall | F1 | Brier | ECE | Latency s | Cost | p vs best single |",
+        "|" + "---|" * 12,
+    ]
     for name, s in report["results"].items():
         out.append(
             f"| {name} | {s['accuracy']:.1%} | {s['accuracy_when_answered']:.1%} | {s['abstention_rate']:.1%} "
             f"| {s['precision']:.1%} | {s['recall']:.1%} | {s['f1']:.1%} | {s['brier']:.3f} | {s['ece']:.3f} "
             f"| {s['latency']:.2f} | {s['cost']:.5f} | {s['mcnemar_p_vs_best_single']:.3f} |"
         )
-    out += ["", f"Test questions: {next(iter(report['results'].values()))['n']}",
-            f"Best single model (chosen on validation): {report['best_single_on_validation']}",
-            f"Agreement rate: {report['agreement_rate']:.1%}",
-            f"Abstention threshold (from validation): {report['abstention_threshold']:.3f}", "",
-            "Reliability (calibrated voting)", "", "| Confidence | Mean | Accuracy | Count |", "|---|---|---|---|"]
+    out += [
+        "",
+        f"Test questions: {next(iter(report['results'].values()))['n']}",
+        f"Best single model (chosen on validation): {report['best_single_on_validation']}",
+        f"Agreement rate: {report['agreement_rate']:.1%}",
+        f"Abstention threshold (from validation): {report['abstention_threshold']:.3f}",
+        "",
+        "Reliability (calibrated voting)",
+        "",
+        "| Confidence | Mean | Accuracy | Count |",
+        "|---|---|---|---|",
+    ]
     out += [f"| {b} | {c:.2f} | {a:.2f} | {n} |" for b, c, a, n in report["reliability"]]
     return "\n".join(out) + "\n"

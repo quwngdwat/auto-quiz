@@ -1,4 +1,5 @@
 """Fast local OCR triage: is this plain multiple-choice text a text-only LLM can answer without the picture?"""
+
 import asyncio
 import re
 import time
@@ -30,6 +31,11 @@ class TriageResult:
     text: str = ""
     elapsed_ms: float = 0.0
     reason: str = ""  # why the fast path was refused (empty when accepted)
+
+
+def mentions_visual(text: str) -> bool:
+    """True when the text points at a picture/diagram the OCR text cannot stand in for."""
+    return bool(FIGURE_RE.search(text) or DIAGRAM_LABEL_RE.search(text))
 
 
 def classify_text(text: str) -> str:

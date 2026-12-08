@@ -43,6 +43,32 @@ or `RuntimeError` (this attempt failed). `health_check(key)` must send no questi
 - Cache: memory only, 10 minutes, 50 entries; keyed by image hash, size, model choice, prompt version and
   allowed providers. Grading an answer "wrong" removes it. Auto loop also skips identical consecutive captures.
 
+## V5 additions
+- `engine/adaptive.py`, `engine/domain.py`: per-question adaptive weights (research path, used by the benchmark, not by the live `Solver`). Design and hypotheses: `docs/ADAPTIVE_ENSEMBLE_DESIGN.md`.
+- `engine/judge.py`: `pick_judge`, the choice of the model that re-checks a close vote (pure function, extracted from `Solver._decide_winner`; behaviour unchanged).
+- `storage/failures.py`: `WriteFailures`. `HistoryStore` and `Metrics` never raise on a write error: they log it once (with the original traceback) until a write succeeds again, keep `last_error`, and call a listener. `Solver` wires the listener to the log panel through a weak reference (a strong one made a Solver <-> store cycle: +320 KiB peak memory per run in `perf_profile`, measured and fixed). `append()` returns whether the row reached the disk, and grading a result keeps it ungraded when it did not.
+- Caches and the question bank are best effort: `Solver._cache_op` turns an exception in a lookup or store into a logged miss, so a broken cache costs speed, never the answer.
+- Settings lists the remote Ollama addresses you allowed and can revoke each (`App.revoke_ollama_consent`).
+
+### Why `pipeline.py` is not split further
+`engine/pipeline.py` is 822 lines, almost all in `Solver` (about 750). The largest methods are `solve_once` (138 lines), `_decide_winner` (about 80 after the extraction), `_submit_requests` (71) and `_collect_answers` (55). They share state through `self.q`, `self.log`, `self.running`, `self.last` and the caches, so splitting them means introducing a context object that has no second user. The OCR and consent gates are about 60 lines in total, and moving them would not change the shape of the file. Tests reach five private members (`_decide_winner`, `_submit_requests`, `_triage`, `_ol_names`, `_bank_id`), so each move needs those tests updated. One piece did have clear inputs and outputs and was extracted (`pick_judge`). The next candidate is the tie/ranking and note-building part of `_decide_winner`, which only needs `tally`, the options and the doubtful flag; it should come with characterisation tests of the returned 8-tuple first.
+
 ## Known debt
 
 Weights and model lists are module-level constants. UI layout/rendering still runs manually on Windows; unit tests cover consent, key storage, answer formatting, and grading callbacks using fakes.
+
+## Streaming, question bank, regions
+- `ChatProvider.generate` streams (SSE) when `GenerateRequest.on_delta` is set; `partial_answer` extracts the `"answer"` text from the partial JSON and `Solver` shows the first provider's partial as `answer …`. Cohere is not streamed.
+- `QuestionBank` sits after the pHash cache in `Solver.solve_once`; it only stores answers confirmed with `mark(True)` and never questions classified as figures/diagrams. Shortcut: linear scan over an in-memory index; move to embeddings/ANN beyond ~10k questions.
+- Regions are fractions of one monitor (`capture/screen.py: split_region`, `pick_monitor`), so DPI/resolution changes need no conversion.
+
+## Answer cache (correctness first)
+1. **Exact** (`TTLCache`, 10 min, 50 entries): key = SHA-256 of the pixels + size + (model, prompt version, allowed providers). Identical pixels are the same question, so no further check.
+2. **Perceptual candidates** (`PerceptualCache`, `storage/cache.py`): a 256-bit DCT pHash (> 98 % similar) only *nominates* entries. pHash is not proof of the same question: measured on two generated pages, `5 + 3 = ?` vs `5 + 8 = ?` scored 98.4 % similar.
+3. **Verification** (`Solver._verify_screen`), run only when a candidate exists: one OCR read of the screen must give a text whose SHA-256 (`semantic_fingerprint`) equals the stored one, and a 16x16 grayscale thumbnail must show no area changed more than a cursor would change it (`thumbs_close`). The fingerprint normalizes only Unicode composition and whitespace (and U+2212 to "-"), so digits, signs, decimal points, exponents, operators, negations, case, options and their order all count.
+4. **Fail closed** (cache miss, normal solving continues): no or failed OCR, text < 20 characters, an unreadable-glyph marker, text mentioning a figure/diagram/chart/flowchart (also never stored), a changed screen area, an expired entry, another schema version.
+5. **Lifecycle**: entries live `AUTOQUIZ_PHASH_TTL` seconds (default 3600, clamped 10 s .. 24 h), are purged lazily before every get/put/len (so expired entries never push out valid ones), at most 100 entries, least recently used evicted first. Memory only: nothing is persisted, so there is nothing to migrate; entries carry a `CACHE_SCHEMA` and other versions are dropped. The injectable `clock` makes TTL testable.
+6. **Cost**: the OCR proof (~230 ms for a 1920x1080 page with Tesseract here) is paid once per stored answer (after it is shown) and once per lookup that has a candidate. Exact hits and lookups without a candidate cost no OCR.
+
+Known limits: Tesseract text carries no confidence, so a symbol misread the same way on both screens would match; a question whose answer depends on a picture that the text does not mention is only guarded by the thumbnail check (large changes, not a thin line), not proven; free-form questions with no text-only guarantee are treated like any other text.
+

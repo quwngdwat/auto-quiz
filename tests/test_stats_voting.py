@@ -4,8 +4,15 @@ from autoquiz.engine import stats, voting
 
 
 def graded(n, correct=True):
-    return [{"final": "1) a", "final_key": "1", "keys": {"p/good": "1", "p/bad": "2"},
-             "answers": {"p/good": "1) a", "p/bad": "2) b", "p/x#verify": "1) a"}, "correct": correct}] * n
+    return [
+        {
+            "final": "1) a",
+            "final_key": "1",
+            "keys": {"p/good": "1", "p/bad": "2"},
+            "answers": {"p/good": "1) a", "p/bad": "2) b", "p/x#verify": "1) a"},
+            "correct": correct,
+        }
+    ] * n
 
 
 def test_weights_follow_graded_accuracy():
@@ -46,8 +53,12 @@ def test_early_stop_on_unbeatable_lead():
 
 
 def test_confidence_score_factors_agreement_history_and_ties():
-    many = [("gemini/gemini-3.5-flash-lite", "1) a"), ("gemini/gemini-3.1-flash-lite", "1) a"),
-            ("groq/openai/gpt-oss-120b", "1) a"), ("groq/openai/gpt-oss-20b", "1) a")]
+    many = [
+        ("gemini/gemini-3.5-flash-lite", "1) a"),
+        ("gemini/gemini-3.1-flash-lite", "1) a"),
+        ("groq/openai/gpt-oss-120b", "1) a"),
+        ("groq/openai/gpt-oss-20b", "1) a"),
+    ]
     keyed_all, score_all = voting.tally(many, {})
     high = voting.confidence_score(score_all, keyed_all, "1")
     low_doubtful = voting.confidence_score(score_all, keyed_all, "1", doubtful=True)

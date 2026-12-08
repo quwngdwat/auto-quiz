@@ -16,20 +16,18 @@ class Reading(NamedTuple):
     text: str
     sure: bool | None  # True: two models read the same; False: they differ; None: only one reading
 
+
 # "Câu 5 (1 điểm):" / "Question 5." - one model may copy the label and another leave it out
-_Q_LABEL = re.compile(
-    r"(?im)^[\W_]*(?:câu(?:\s+hỏi)?|question|bài)\s*(?:số\s*)?\d+\s*(?:\([^)\n]*\))?\s*[:.)\-]*"
-)
+_Q_LABEL = re.compile(r"(?im)^[\W_]*(?:câu(?:\s+hỏi)?|question|bài)\s*(?:số\s*)?\d+\s*(?:\([^)\n]*\))?\s*[:.)\-]*")
 
 _NEGATIONS = re.compile(r"(?<!\w)(?:không|chưa|sai|ngoại trừ|trừ|not|except|false|incorrect|never|cannot)(?!\w)", re.I)
 
-_FACTS = re.compile(
-    r"\d+(?:[.,]\d+)?|[Α-ω]|[=<>≤≥≠≈≡+×÷^%°√∛∜∫∮∂∇∞∈∉∋⊂⊆⊃⊇∪∩∖∅∀∃∄¬∧∨→←↔↦⇒⇐⇔⋈⋉⋊⊥∘⊕⊗ℝℕℤℚℂ]|(?<![^\W\d_])-(?=\s?\d)"
-)
+_FACTS = re.compile(r"\d+(?:[.,]\d+)?|[Α-ω]|[=<>≤≥≠≈≡+×÷^%°√∛∜∫∮∂∇∞∈∉∋⊂⊆⊃⊇∪∩∖∅∀∃∄¬∧∨→←↔↦⇒⇐⇔⋈⋉⋊⊥∘⊕⊗ℝℕℤℚℂ]|(?<![^\W\d_])-(?=\s?\d)")
 
 _LAYOUT_WORDS = frozenset("table bảng figure hình diagram chart options choices".split())
 
 _KEPT_LETTER = re.compile(r"(?m)^(\s*([1-6])\)\s+)\(?([A-F])[.)]\s+")  # "1) A. text": screen letter copied too
+
 
 def _reading_facts(transcript):
     """What must not differ between two readings of one screen. Layout and math spelling are ignored."""
@@ -38,6 +36,7 @@ def _reading_facts(transcript):
     k = math_key(t)
     words = Counter(w for w in re.findall(r"[^\W_]+", k.casefold()) if w not in _LAYOUT_WORDS)
     return Counter(_FACTS.findall(k)), len(_NEGATIONS.findall(k)), words, parse_options(t)
+
 
 def readings_agree(a, b):
     """Same numbers, symbols, negations and choices, and no word read two different ways."""
@@ -54,13 +53,16 @@ def readings_agree(a, b):
     longest = max(sum(words_a.values()), sum(words_b.values()))
     return sum((only_a + only_b).values()) <= min(5, max(2, 0.1 * longest))
 
+
 def _more_complete(a, b):
     """a, b = (preference rank, text) of two agreeing copies -> the fuller text, else the preferred model's."""
     return max(a, b, key=lambda c: (sum(_reading_facts(c[1])[2].values()), -c[0]))[1]
 
+
 def is_doubtful(reading):
     """The copied question may be wrong."""
     return reading is not None and (reading.sure is False or "[?]" in reading.text)
+
 
 def _tx_one(llm, keys, cand, image_url, cooldown):
     content = [
@@ -80,6 +82,7 @@ def _tx_one(llm, keys, cand, image_url, cooldown):
     if text and len(text.strip()) > 20 and not is_refusal(text):
         return text.strip()
     return None
+
 
 def transcribe(keys, vision, image_url, cooldown, check=False, hedge=2.5, limit=20, patience=6, llm=call_llm):
     """Copy the question on the screen as text -> Reading, or None. `vision` is in order of preference.

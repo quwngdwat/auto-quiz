@@ -74,12 +74,18 @@ class FullPipelineStrategy(BenchmarkStrategy):
             try:
                 res = executor(provider, model, messages, raw, min_timeout)
                 if not raw:
-                    records.append(ModelResponseRecord(
-                        model=name, provider=provider, raw_answer=res.text,
-                        normalized_key=None, latency_s=res.seconds if res.seconds > 0 else (time.monotonic() - t0),
-                        input_tokens=res.input_tokens, output_tokens=res.output_tokens,
-                        cost_usd=compute_request_cost(name, res.input_tokens, res.output_tokens, self.pricing),
-                    ))
+                    records.append(
+                        ModelResponseRecord(
+                            model=name,
+                            provider=provider,
+                            raw_answer=res.text,
+                            normalized_key=None,
+                            latency_s=res.seconds if res.seconds > 0 else (time.monotonic() - t0),
+                            input_tokens=res.input_tokens,
+                            output_tokens=res.output_tokens,
+                            cost_usd=compute_request_cost(name, res.input_tokens, res.output_tokens, self.pricing),
+                        )
+                    )
                 return res.name, res.text, res.seconds
             except RateLimited as e:
                 rate_limited.append(e)
@@ -88,10 +94,17 @@ class FullPipelineStrategy(BenchmarkStrategy):
                 msg = str(e)
                 is_to = "timed out" in msg.lower() or "timeout" in msg.lower()
                 if not raw:
-                    records.append(ModelResponseRecord(
-                        model=name, provider=provider, raw_answer=None, normalized_key=None,
-                        latency_s=time.monotonic() - t0, timed_out=is_to, error=msg[:200],
-                    ))
+                    records.append(
+                        ModelResponseRecord(
+                            model=name,
+                            provider=provider,
+                            raw_answer=None,
+                            normalized_key=None,
+                            latency_s=time.monotonic() - t0,
+                            timed_out=is_to,
+                            error=msg[:200],
+                        )
+                    )
                 else:
                     stage_failures[f"transcription:{name}"] = msg[:200]
                 raise
@@ -137,14 +150,26 @@ class FullPipelineStrategy(BenchmarkStrategy):
             if rate_limited and not any(r.raw_answer for r in records):
                 raise rate_limited[0]
             return QuestionEvaluation(
-                strategy=self.name, question_id=question.id, category=question.category,
-                difficulty=question.difficulty, split=question.split,
-                predicted_raw=None, predicted_label=None, ground_truth=question.correct_answer,
-                correct=False, answered=False, confidence=None,
-                latency_s=wall_s, requests_count=len(records),
-                timeout_count=to_cnt, error_count=max(1, err_cnt),
-                input_tokens=in_tok, output_tokens=out_tok, cost_usd=cost,
-                unknown_cost_requests=unk_cost, model_responses=tuple(records),
+                strategy=self.name,
+                question_id=question.id,
+                category=question.category,
+                difficulty=question.difficulty,
+                split=question.split,
+                predicted_raw=None,
+                predicted_label=None,
+                ground_truth=question.correct_answer,
+                correct=False,
+                answered=False,
+                confidence=None,
+                latency_s=wall_s,
+                requests_count=len(records),
+                timeout_count=to_cnt,
+                error_count=max(1, err_cnt),
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                cost_usd=cost,
+                unknown_cost_requests=unk_cost,
+                model_responses=tuple(records),
                 stage_failures=stage_failures or {"pipeline": "no final answer"},
             )
 
@@ -153,14 +178,26 @@ class FullPipelineStrategy(BenchmarkStrategy):
         conf_pct = rec.get("confidence")
         conf = round(float(conf_pct) / 100.0, 4) if conf_pct is not None else None
         return QuestionEvaluation(
-            strategy=self.name, question_id=question.id, category=question.category,
-            difficulty=question.difficulty, split=question.split,
-            predicted_raw=raw_final, predicted_label=label, ground_truth=question.correct_answer,
-            correct=ok, answered=label is not None, confidence=conf,
-            latency_s=wall_s, requests_count=len(records),
-            timeout_count=to_cnt, error_count=err_cnt,
-            input_tokens=in_tok, output_tokens=out_tok, cost_usd=cost,
-            unknown_cost_requests=unk_cost, model_responses=tuple(records),
+            strategy=self.name,
+            question_id=question.id,
+            category=question.category,
+            difficulty=question.difficulty,
+            split=question.split,
+            predicted_raw=raw_final,
+            predicted_label=label,
+            ground_truth=question.correct_answer,
+            correct=ok,
+            answered=label is not None,
+            confidence=conf,
+            latency_s=wall_s,
+            requests_count=len(records),
+            timeout_count=to_cnt,
+            error_count=err_cnt,
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            cost_usd=cost,
+            unknown_cost_requests=unk_cost,
+            model_responses=tuple(records),
             stage_failures=stage_failures,
             metadata={"final_key": rec.get("final_key"), "mode": rec.get("mode")},
         )

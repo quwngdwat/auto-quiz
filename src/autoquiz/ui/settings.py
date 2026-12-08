@@ -1,9 +1,12 @@
 """Settings window and privacy controls: which clouds may receive data, history retention, deleting local data."""
+
+import os
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from autoquiz.core.config import CLOUD_PROVIDERS, HOTKEYS, MODELS, PROVIDERS
+from autoquiz.core.config import CLOUD_PROVIDERS, HOTKEYS, MODELS, PROVIDERS, data_path
 from autoquiz.engine.stats import load_dynamic_weights
+from autoquiz.storage.question_bank import BANK_FILE, QuestionBank
 from autoquiz.ui.theme import BG, BORDER, CARD, CARD2, MUTED, ORANGE, TEXT
 
 
@@ -12,22 +15,54 @@ def build_privacy(app, parent):
     box = tk.Frame(parent, bg=CARD)
     box.pack(fill="x", padx=10, pady=(4, 8))
     tk.Label(box, text="PRIVACY - send screen content to:", bg=CARD, fg=MUTED, font=F(9, bold=True)).pack(anchor="w")
-    check = {"bg": CARD, "fg": TEXT, "selectcolor": CARD2, "activebackground": CARD,
-             "activeforeground": ORANGE, "font": F(9)}
+    check = {"bg": CARD, "fg": TEXT, "selectcolor": CARD2, "activebackground": CARD, "activeforeground": ORANGE, "font": F(9)}
     row = tk.Frame(box, bg=CARD)
     row.pack(anchor="w")
     for i, provider in enumerate(CLOUD_PROVIDERS):
-        tk.Checkbutton(row, text=PROVIDERS[provider]["label"], variable=app.allow_vars[provider],
-                       command=app.save_consent, **check).grid(row=i // 2, column=i % 2, sticky="w")
-    tk.Checkbutton(box, text="Save history on this computer", variable=app.history_var,
-                   command=app.save_privacy, **check).pack(anchor="w")
+        tk.Checkbutton(row, text=PROVIDERS[provider]["label"], variable=app.allow_vars[provider], command=app.save_consent, **check).grid(
+            row=i // 2, column=i % 2, sticky="w"
+        )
+    tk.Checkbutton(box, text="Save history on this computer", variable=app.history_var, command=app.save_privacy, **check).pack(anchor="w")
+    tk.Checkbutton(
+        box,
+        text="Offline question bank: remember answers I mark correct (text stored on this computer)",
+        variable=app.bank_var,
+        command=app.save_privacy,
+        **check,
+    ).pack(anchor="w")
     keep = tk.Frame(box, bg=CARD)
     keep.pack(anchor="w")
     tk.Label(keep, text="Keep (days, 0 = forever)", bg=CARD, fg=MUTED, font=F(9)).pack(side="left")
-    tk.Spinbox(keep, from_=0, to=3650, width=5, textvariable=app.retention_var, bg=CARD2, fg=TEXT,
-               relief="flat", font=F(9)).pack(side="left", padx=4)
+    tk.Spinbox(keep, from_=0, to=3650, width=5, textvariable=app.retention_var, bg=CARD2, fg=TEXT, relief="flat", font=F(9)).pack(side="left", padx=4)
     app._flat_btn(keep, "Apply", app.save_privacy, padx=8).pack(side="left")
+    build_ollama_consent(app, box)
     app._flat_btn(box, "Delete all history and statistics", lambda: delete_all(app), padx=8).pack(anchor="w", pady=(6, 0))
+
+
+def build_ollama_consent(app, parent):
+    """Lists the non-local Ollama addresses the user allowed, each with a Revoke button."""
+    F = app._font
+    box = tk.Frame(parent, bg=CARD)
+    box.pack(fill="x", pady=(6, 0))
+    content: list = []  # the current list frame; replaced as a whole after every revoke
+
+    def render():
+        while content:
+            content.pop().destroy()
+        frame = tk.Frame(box, bg=CARD)
+        frame.pack(fill="x")
+        content.append(frame)
+        tk.Label(frame, text="Other computers allowed to receive the screen (Ollama):", bg=CARD, fg=MUTED, font=F(9)).pack(anchor="w")
+        origins = app.ollama_consents()
+        if not origins:
+            tk.Label(frame, text="none", bg=CARD, fg=TEXT, font=F(9, italic=True)).pack(anchor="w")
+        for origin in origins:
+            line = tk.Frame(frame, bg=CARD)
+            line.pack(anchor="w")
+            tk.Label(line, text=origin, bg=CARD, fg=TEXT, font=F(9, mono=True)).pack(side="left")
+            app._flat_btn(line, "Revoke", lambda o=origin: (app.revoke_ollama_consent(o), render()), padx=8).pack(side="left", padx=6)
+
+    render()
 
 
 def open_settings(app):
@@ -66,7 +101,11 @@ def open_settings(app):
     tk.Label(left, text="GENERAL", bg=CARD, fg=MUTED, font=F(9, bold=True)).pack(anchor="w", padx=10, pady=(8, 4))
     tk.Label(left, text="Model AI", bg=CARD, fg=MUTED, font=F(9, italic=True)).pack(anchor="w", padx=10)
     ttk.Combobox(
-        left, textvariable=app.model_var, values=list(MODELS), state="readonly", style="D.TCombobox",
+        left,
+        textvariable=app.model_var,
+        values=list(MODELS),
+        state="readonly",
+        style="D.TCombobox",
     ).pack(fill="x", padx=10, pady=(2, 8))
 
     hk_row = tk.Frame(left, bg=CARD)
@@ -81,13 +120,29 @@ def open_settings(app):
     row.pack(fill="x", padx=10, pady=(0, 6))
     for txt, var in (("Auto loop", app.loop_var), ("Sound", app.sound_var)):
         tk.Checkbutton(
-            row, text=txt, variable=var, bg=CARD, fg=TEXT, selectcolor=CARD2,
-            activebackground=CARD, activeforeground=ORANGE, font=F(10),
+            row,
+            text=txt,
+            variable=var,
+            bg=CARD,
+            fg=TEXT,
+            selectcolor=CARD2,
+            activebackground=CARD,
+            activeforeground=ORANGE,
+            font=F(10),
         ).pack(side="left", padx=(0, 8))
     tk.Label(row, text="delay (s)", bg=CARD, fg=MUTED, font=F(9, italic=True)).pack(side="left")
     tk.Spinbox(
-        row, from_=0.5, to=30, increment=0.5, width=4, textvariable=app.delay_var,
-        bg=CARD2, fg=TEXT, buttonbackground=CARD, relief="flat", font=F(9),
+        row,
+        from_=0.5,
+        to=30,
+        increment=0.5,
+        width=4,
+        textvariable=app.delay_var,
+        bg=CARD2,
+        fg=TEXT,
+        buttonbackground=CARD,
+        relief="flat",
+        font=F(9),
     ).pack(side="left", padx=4)
 
     tk.Frame(left, height=1, bg=BORDER).pack(fill="x", padx=10, pady=4)
@@ -101,12 +156,23 @@ def open_settings(app):
         if pr == "ollama":
             continue
         tk.Label(
-            right, text=f"{info['label']}  ({info['hint']})", bg=CARD, fg=MUTED,
-            font=F(8, italic=True), anchor="w",
+            right,
+            text=f"{info['label']}  ({info['hint']})",
+            bg=CARD,
+            fg=MUTED,
+            font=F(8, italic=True),
+            anchor="w",
         ).pack(fill="x", padx=10)
         tk.Entry(
-            right, textvariable=app.key_vars[pr], show="•", bg=CARD2, fg=TEXT, width=30,
-            insertbackground=TEXT, relief="flat", font=F(10, mono=True),
+            right,
+            textvariable=app.key_vars[pr],
+            show="•",
+            bg=CARD2,
+            fg=TEXT,
+            width=30,
+            insertbackground=TEXT,
+            relief="flat",
+            font=F(10, mono=True),
         ).pack(fill="x", padx=10, pady=(0, 6), ipady=3)
     app._flat_btn(right, "Save keys", app.save_keys, padx=10, pady=4).pack(anchor="e", padx=10, pady=(4, 10))
 
@@ -125,16 +191,23 @@ def open_settings(app):
 
 
 def delete_all(app):
-    if messagebox.askyesno("Delete data", "Delete all saved history and statistics?", parent=app.root):
+    if messagebox.askyesno("Delete data", "Delete all saved history, statistics and the question bank?", parent=app.root):
         app.solver.running.clear()
-        app.history.clear()
-        app.solver.metrics.clear()
+        failed = [n for n, ok in (("history", app.history.clear()), ("statistics", app.solver.metrics.clear())) if not ok]
+        if failed:  # a file that is locked or read-only is still there: say so instead of reporting a delete that did not happen
+            messagebox.showwarning(
+                "Delete data", f"Could not delete: {', '.join(failed)}. Close other programs using the files and try again.", parent=app.root
+            )
         app.solver.cache.clear()
         if hasattr(app.solver, "phash_cache"):
             app.solver.phash_cache.clear()
         app.solver.last = None
+        if app.solver.bank is not None:
+            app.solver.bank.clear()
+        elif os.path.exists(data_path(BANK_FILE)):  # bank switched off but its file is still on disk
+            QuestionBank().clear()
         load_dynamic_weights([])
-        app.log("History and statistics deleted.")
+        app.log("History, statistics and the question bank were deleted.")
 
 
 def ask_consent(root, providers):

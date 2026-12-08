@@ -55,14 +55,26 @@ class MajorityVotingStrategy(BenchmarkStrategy):
 
         if not valid_votes:
             return QuestionEvaluation(
-                strategy=self.name, question_id=question.id, category=question.category,
-                difficulty=question.difficulty, split=question.split,
-                predicted_raw=None, predicted_label=None, ground_truth=question.correct_answer,
-                correct=False, answered=False, confidence=None,
-                latency_s=wall_s, requests_count=len(records),
-                timeout_count=to_cnt, error_count=err_cnt,
-                input_tokens=in_tok, output_tokens=out_tok, cost_usd=cost,
-                unknown_cost_requests=unk_cost, model_responses=tuple(records),
+                strategy=self.name,
+                question_id=question.id,
+                category=question.category,
+                difficulty=question.difficulty,
+                split=question.split,
+                predicted_raw=None,
+                predicted_label=None,
+                ground_truth=question.correct_answer,
+                correct=False,
+                answered=False,
+                confidence=None,
+                latency_s=wall_s,
+                requests_count=len(records),
+                timeout_count=to_cnt,
+                error_count=err_cnt,
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                cost_usd=cost,
+                unknown_cost_requests=unk_cost,
+                model_responses=tuple(records),
                 stage_failures=stage_failures or {"voting": "no valid votes"},
             )
 
@@ -78,17 +90,28 @@ class MajorityVotingStrategy(BenchmarkStrategy):
         winner_rec = next(r for r, lbl in valid_votes if lbl == winner_label)
         conf = round(top_count / len(valid_votes), 4)
         return QuestionEvaluation(
-            strategy=self.name, question_id=question.id, category=question.category,
-            difficulty=question.difficulty, split=question.split,
-            predicted_raw=winner_rec.raw_answer, predicted_label=winner_label,
+            strategy=self.name,
+            question_id=question.id,
+            category=question.category,
+            difficulty=question.difficulty,
+            split=question.split,
+            predicted_raw=winner_rec.raw_answer,
+            predicted_label=winner_label,
             ground_truth=question.correct_answer,
-            correct=(winner_label == question.correct_answer) if question.is_multiple_choice
+            correct=(winner_label == question.correct_answer)
+            if question.is_multiple_choice
             else normalize_prediction(question, winner_rec.raw_answer)[1],
-            answered=True, confidence=conf,
-            latency_s=wall_s, requests_count=len(records),
-            timeout_count=to_cnt, error_count=err_cnt,
-            input_tokens=in_tok, output_tokens=out_tok, cost_usd=cost,
-            unknown_cost_requests=unk_cost, model_responses=tuple(records),
+            answered=True,
+            confidence=conf,
+            latency_s=wall_s,
+            requests_count=len(records),
+            timeout_count=to_cnt,
+            error_count=err_cnt,
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            cost_usd=cost,
+            unknown_cost_requests=unk_cost,
+            model_responses=tuple(records),
             stage_failures=stage_failures,
             metadata={"tied": len(tied_labels) > 1, "votes": dict(counts)},
         )

@@ -1,4 +1,5 @@
 """The flowchart benchmark must be self-consistent: every answer key is re-derived by running the algorithm."""
+
 import pytest
 from PIL import Image, ImageChops
 

@@ -1,22 +1,30 @@
 """In-memory only: screen content is never written to disk by the cache."""
+
+import hashlib
 import math
 import threading
 import time
+import unicodedata
 from collections import OrderedDict
-from collections.abc import Hashable
+from collections.abc import Callable, Hashable
+from dataclasses import dataclass
 from typing import Any
 
 from PIL import Image
+
+from autoquiz.core.config import PHASH_TTL
 
 PHASH_SIZE = 16  # 16x16 low-frequency DCT = 256-bit perceptual hash
 PHASH_BITS = PHASH_SIZE * PHASH_SIZE
 PHASH_DCT_N = 64
 PHASH_SIMILARITY_THRESHOLD = 0.98
+CACHE_SCHEMA = 2  # bump when entries change meaning; entries of another schema are dropped, never interpreted
+MIN_QUESTION_CHARS = 20  # shorter OCR text cannot identify a question
+THUMB_SIZE = 16
+THUMB_MAX_CELL_DIFF = 16  # of 255: a mouse cursor changes one 16x16-grid cell by about 8
+THUMB_MAX_MEAN_DIFF = 3.0  # of 255: a swapped chart or diagram changes many cells
 
-_DCT_COS = [
-    [math.cos((2 * x + 1) * u * math.pi / (2 * PHASH_DCT_N)) for x in range(PHASH_DCT_N)]
-    for u in range(PHASH_SIZE)
-]
+_DCT_COS = [[math.cos((2 * x + 1) * u * math.pi / (2 * PHASH_DCT_N)) for x in range(PHASH_DCT_N)] for u in range(PHASH_SIZE)]
 
 
 def compute_phash(img: Image.Image) -> int:
@@ -42,39 +50,109 @@ def phash_similarity(h1: int, h2: int, bits: int = PHASH_BITS) -> float:
     return 1.0 - (h1 ^ h2).bit_count() / bits
 
 
-class PerceptualCache:
-    """Session-lifetime LRU cache matched by perceptual image similarity (>98%) without TTL expiry."""
+def thumbnail(img: Image.Image) -> bytes:
+    """16x16 grayscale cell means: a coarse look at where ink is, too small to read the screen back."""
+    return img.convert("L").resize((THUMB_SIZE, THUMB_SIZE), Image.Resampling.BOX).tobytes()
 
-    def __init__(self, similarity_threshold: float = PHASH_SIMILARITY_THRESHOLD, max_entries: int = 100):
+
+def thumbs_close(a: bytes, b: bytes) -> bool:
+    """True when no screen area changed more than a cursor or a blinking caret would change it."""
+    if len(a) != len(b) or not a:
+        return False
+    diffs = [abs(x - y) for x, y in zip(a, b, strict=True)]
+    return max(diffs) <= THUMB_MAX_CELL_DIFF and sum(diffs) / len(diffs) <= THUMB_MAX_MEAN_DIFF
+
+
+def semantic_fingerprint(text: str) -> str | None:
+    """SHA-256 of the whole OCR text, or None when the text cannot prove which question this is.
+
+    Only canonical Unicode composition and whitespace are normalized (U+2212 minus becomes "-"). Digits, operators,
+    signs, decimal points, exponents, negation words, case and option order stay exactly as read, so any difference
+    the OCR sees gives a different fingerprint. NFKC is avoided on purpose: it turns "x²" into "x2"."""
+    norm = " ".join(unicodedata.normalize("NFC", text).replace("\u2212", "-").split())
+    if len(norm) < MIN_QUESTION_CHARS or "\ufffd" in norm:  # too short, or the OCR marked unreadable glyphs
+        return None
+    return hashlib.sha256(norm.encode("utf-8")).hexdigest()
+
+
+Proof = tuple[str, bytes]  # (semantic fingerprint, thumbnail) of one screenshot
+
+
+@dataclass(frozen=True)
+class _Entry:
+    scope: Hashable
+    phash: int
+    sem: str
+    thumb: bytes
+    value: Any
+    expires: float
+    schema: int = CACHE_SCHEMA
+
+
+class PerceptualCache:
+    """In-memory answers found by perceptual similarity. pHash only nominates candidates: an answer is returned
+    only when the caller's `verify()` proves the same question text (semantic fingerprint) and no screen area
+    changed beyond cursor-size noise. Entries expire after `ttl` seconds; nothing is written to disk."""
+
+    def __init__(
+        self,
+        similarity_threshold: float = PHASH_SIMILARITY_THRESHOLD,
+        max_entries: int = 100,
+        ttl: float = PHASH_TTL,
+        clock: Callable[[], float] = time.monotonic,
+    ):
         self.similarity_threshold = similarity_threshold
         self.max_entries = max_entries
-        self._entries: OrderedDict[int, tuple[Hashable, int, Any]] = OrderedDict()
+        self.ttl = ttl
+        self._clock = clock
+        self._entries: OrderedDict[int, _Entry] = OrderedDict()
         self._next_id = 1
         self._lock = threading.Lock()
 
-    def get(self, scope_key: Hashable, phash: int) -> tuple[int, Any, float] | None:
-        with self._lock:
-            best: tuple[int, Any, float] | None = None
-            for eid, (skey, ehash, val) in self._entries.items():
-                if skey != scope_key:
-                    continue
-                sim = phash_similarity(phash, ehash)
-                if sim > self.similarity_threshold and (best is None or sim > best[2]):
-                    best = (eid, val, sim)
-            if best is not None:
-                self._entries.move_to_end(best[0])
-            return best
+    def _purge(self) -> None:
+        """Drop expired and incompatible entries; call with the lock held, before any size check."""
+        now = self._clock()
+        for eid in [i for i, e in self._entries.items() if e.expires <= now or e.schema != CACHE_SCHEMA]:
+            del self._entries[eid]
 
-    def put(self, scope_key: Hashable, phash: int, value: Any) -> int:
+    def get(self, scope_key: Hashable, phash: int, verify: Callable[[], Proof | None]) -> tuple[int, Any, float] | None:
+        """-> (entry id, value, similarity) or None. `verify` runs only when a candidate exists and returns the
+        screenshot's Proof (None = could not be established: OCR failed, text unusable, figure question)."""
         with self._lock:
-            for eid, (skey, ehash, _val) in self._entries.items():
-                if skey == scope_key and ehash == phash:
-                    self._entries[eid] = (scope_key, phash, value)
+            self._purge()
+            cands = sorted(
+                ((phash_similarity(phash, e.phash), eid) for eid, e in self._entries.items() if e.scope == scope_key),
+                key=lambda c: (-c[0], c[1]),  # most similar first, older entry on ties
+            )
+            cands = [c for c in cands if c[0] > self.similarity_threshold]
+        if not cands:
+            return None
+        proof = verify()  # slow (OCR): outside the lock
+        if proof is None:
+            return None
+        sem, thumb = proof
+        with self._lock:
+            self._purge()  # the entry may have expired or been graded wrong meanwhile
+            for sim, eid in cands:
+                e = self._entries.get(eid)
+                if e is not None and e.sem == sem and thumbs_close(e.thumb, thumb):
                     self._entries.move_to_end(eid)
-                    return eid
-            eid = self._next_id
-            self._next_id += 1
-            self._entries[eid] = (scope_key, phash, value)
+                    return eid, e.value, sim
+        return None
+
+    def put(self, scope_key: Hashable, phash: int, value: Any, proof: Proof | None) -> int | None:
+        """Store an answer. Without a Proof the entry could never be verified, so it is not stored (-> None)."""
+        if proof is None or self.max_entries <= 0:
+            return None
+        sem, thumb = proof
+        with self._lock:
+            self._purge()  # expired entries must not push valid ones out
+            entry = _Entry(scope_key, phash, sem, thumb, value, self._clock() + self.ttl)
+            eid = next((i for i, e in self._entries.items() if e.scope == scope_key and e.sem == sem), None)
+            if eid is None:
+                eid = self._next_id
+                self._next_id += 1
+            self._entries[eid] = entry
             self._entries.move_to_end(eid)
             while len(self._entries) > self.max_entries:
                 self._entries.popitem(last=False)
@@ -92,6 +170,7 @@ class PerceptualCache:
 
     def __len__(self) -> int:
         with self._lock:
+            self._purge()
             return len(self._entries)
 
 

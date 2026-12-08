@@ -23,15 +23,18 @@ def crop_quiz_region(img, pad=28, tol=12):
         if bbox:
             area = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])
             if 0.01 * w * h < area < 0.92 * w * h:
-                return img.crop((
-                    max(0, bbox[0] - pad),
-                    max(0, bbox[1] - pad),
-                    min(w, bbox[2] + pad),
-                    min(h, bbox[3] + pad),
-                ))
+                return img.crop(
+                    (
+                        max(0, bbox[0] - pad),
+                        max(0, bbox[1] - pad),
+                        min(w, bbox[2] + pad),
+                        min(h, bbox[3] + pad),
+                    )
+                )
     except Exception:
         pass
     return img
+
 
 def downscale_image(img, max_dim=FAST_MAX_DIM):
     """Downscale only when largest dimension exceeds max_dim, keeping aspect ratio intact."""

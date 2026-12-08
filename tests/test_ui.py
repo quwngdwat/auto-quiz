@@ -1,4 +1,5 @@
 """Unit tests for UI logic (_ensure_consent, save_keys, answer display, mark) using fakes."""
+
 import queue
 import sys
 import types
@@ -16,6 +17,7 @@ def _import_app_module():
         tk_stub.ttk = types.ModuleType("tkinter.ttk")
         tk_stub.font = types.ModuleType("tkinter.font")
         tk_stub.messagebox = types.ModuleType("tkinter.messagebox")
+        tk_stub.messagebox.askyesno = lambda *_a, **_k: False  # real tkinter has it; tests patch it per case
         tk_stub.Tk = object
         tk_stub.Toplevel = object
         sys.modules.setdefault("tkinter", tk_stub)
@@ -235,8 +237,12 @@ def test_open_settings_uses_single_separate_window(monkeypatch):
             self.closed = True
 
     fake_tk = types.SimpleNamespace(
-        Toplevel=FakeWidget, Frame=FakeWidget, Label=FakeWidget,
-        Entry=FakeWidget, Checkbutton=FakeWidget, Spinbox=FakeWidget,
+        Toplevel=FakeWidget,
+        Frame=FakeWidget,
+        Label=FakeWidget,
+        Entry=FakeWidget,
+        Checkbutton=FakeWidget,
+        Spinbox=FakeWidget,
     )
     fake_ttk = types.SimpleNamespace(Combobox=FakeWidget)
     monkeypatch.setattr(settings_mod, "tk", fake_tk)
@@ -252,6 +258,7 @@ def test_open_settings_uses_single_separate_window(monkeypatch):
     app.sound_var = FakeVar(True)
     app.delay_var = FakeVar(1.5)
     app.history_var = FakeVar(True)
+    app.bank_var = FakeVar(False)
     app.retention_var = FakeVar("0")
 
     win1 = settings_mod.open_settings(app)
@@ -273,8 +280,9 @@ def test_delete_all_resets_dynamic_weights_and_on_close_cleans_up(monkeypatch):
     destroyed = [False]
     app.solver = types.SimpleNamespace(
         running=types.SimpleNamespace(clear=lambda: None),
-        metrics=types.SimpleNamespace(clear=lambda: None, save=lambda: saved.__setitem__(0, True)),
+        metrics=types.SimpleNamespace(clear=lambda: True, save=lambda: saved.__setitem__(0, True)),
         cache=types.SimpleNamespace(clear=lambda: None),
+        bank=None,
         last={"final": "1) a"},
     )
     app._hotkey_ref = None
@@ -290,3 +298,23 @@ def test_delete_all_resets_dynamic_weights_and_on_close_cleans_up(monkeypatch):
 
     app._on_close()
     assert saved[0] is True and destroyed[0] is True
+
+
+def test_delete_all_says_so_when_a_file_could_not_be_deleted(monkeypatch):
+    app_mod = _import_app_module()
+    from autoquiz.ui import settings as settings_mod
+
+    app = _make_fake_app(app_mod)
+    app.history = types.SimpleNamespace(clear=lambda: False)
+    app.solver = types.SimpleNamespace(
+        running=types.SimpleNamespace(clear=lambda: None),
+        metrics=types.SimpleNamespace(clear=lambda: True),
+        cache=types.SimpleNamespace(clear=lambda: None),
+        bank=None,
+        last=None,
+    )
+    warned = []
+    monkeypatch.setattr(settings_mod.messagebox, "askyesno", lambda *_a, **_kw: True)
+    monkeypatch.setattr(settings_mod.messagebox, "showwarning", lambda title, msg, **_kw: warned.append(msg), raising=False)
+    settings_mod.delete_all(app)
+    assert len(warned) == 1 and "history" in warned[0] and "statistics" not in warned[0]

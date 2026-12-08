@@ -69,8 +69,6 @@ def aggregate_costs(evals: list[QuestionEvaluation]) -> dict[str, Any]:
         "total_cost_usd": full_total,
         "known_cost_usd": known_total,
         "cost_per_question_usd": round(full_total / n, 8) if full_total is not None else None,
-        "cost_per_correct_answer_usd": (
-            round(full_total / correct_n, 8) if (full_total is not None and correct_n > 0) else None
-        ),
+        "cost_per_correct_answer_usd": (round(full_total / correct_n, 8) if (full_total is not None and correct_n > 0) else None),
         "unknown_cost_questions": unknown_q,
     }

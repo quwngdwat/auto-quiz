@@ -1,3 +1,4 @@
+import ipaddress
 import os
 import urllib.parse
 
@@ -16,6 +17,7 @@ def data_dir() -> str:
 
 def data_path(filename: str) -> str:
     return os.path.join(data_dir(), filename)
+
 
 EARLY_STOP_AGREE = 3
 
@@ -36,6 +38,7 @@ FAST_JPEG_QUALITY = 78
 JPEG_BUDGET_BYTES = 40_000  # target size of one Fast-mode image on the wire
 
 OCR_BUDGET = 0.08  # seconds the local OCR triage may take before the vision race starts
+PHASH_TTL = 3600.0  # seconds a perceptual-cache answer may be reused (exact-screenshot cache has its own 10 min TTL)
 
 FAST_PATH_TIMEOUT = 1.5  # seconds the text-only fast path gets before vision models join the race
 
@@ -44,8 +47,17 @@ FAST_TEXT_TARGETS = [("groq", "openai/gpt-oss-20b", "text")]
 CAPTURE_SETTLE_DELAY = 0.06
 
 HOTKEYS = [
-    "`", "f1", "f2", "f4", "f8", "f9", "f10",
-    "alt+q", "alt+s", "ctrl+space", "insert",
+    "`",
+    "f1",
+    "f2",
+    "f4",
+    "f8",
+    "f9",
+    "f10",
+    "alt+q",
+    "alt+s",
+    "ctrl+space",
+    "insert",
 ]
 
 PROVIDERS = {
@@ -111,8 +123,17 @@ QWEN_EFFORT = "medium"
 OLLAMA_BASE = "http://127.0.0.1:11434"
 
 OLLAMA_VISION_HINTS = (
-    "llava", "vision", "gemma3", "qwen2.5vl", "qwen2-vl", "qwen3-vl", "minicpm-v",
-    "moondream", "bakllava", "llama4", "mistral-small3",
+    "llava",
+    "vision",
+    "gemma3",
+    "qwen2.5vl",
+    "qwen2-vl",
+    "qwen3-vl",
+    "minicpm-v",
+    "moondream",
+    "bakllava",
+    "llama4",
+    "mistral-small3",
 )
 
 # local models that read screen text well (best first), and models that often misread it
@@ -170,6 +191,14 @@ def ocr_budget() -> float:
         return OCR_BUDGET
 
 
+def phash_ttl() -> float:
+    """Perceptual-cache lifetime in seconds (default 3600); AUTOQUIZ_PHASH_TTL overrides it, clamped to 10 s .. 24 h."""
+    try:
+        return max(10.0, min(86400.0, float(os.environ.get("AUTOQUIZ_PHASH_TTL", ""))))
+    except ValueError:
+        return PHASH_TTL
+
+
 def normalize_ollama_base(host: str | None) -> str:
     """Normalize an OLLAMA_HOST value (with or without scheme/trailing slash) to an http(s) base URL."""
     raw = (host or "").strip()
@@ -181,6 +210,67 @@ def normalize_ollama_base(host: str | None) -> str:
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         return OLLAMA_BASE
     return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path.rstrip("/"), "", ""))
+
+
+def classify_endpoint(url: str | None) -> str:
+    """Where does this http(s) URL point? -> "loopback", "private", "public", "hostname" or "invalid".
+    Only the literal name `localhost` and loopback IPs (127.0.0.0/8, ::1, ::ffff:127.x) are "loopback". A DNS name
+    is never resolved here (resolution can change, and must not leak a lookup), so it is "hostname": treat it as remote.
+    "private" (LAN, link-local) is deliberately not trusted: another machine still receives what is sent."""
+    try:
+        parts = urllib.parse.urlsplit((url or "").strip())
+        host = parts.hostname
+        _ = parts.port  # raises ValueError for a malformed port
+    except ValueError:
+        return "invalid"
+    if parts.scheme not in ("http", "https") or not host:
+        return "invalid"
+    if host == "localhost":
+        return "loopback"
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return "hostname"
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    if ip.is_loopback:
+        return "loopback"
+    return "private" if ip.is_private or ip.is_link_local else "public"
+
+
+def is_local_endpoint(url: str | None) -> bool:
+    return classify_endpoint(url) == "loopback"
+
+
+def endpoint_origin(url: str) -> str:
+    """scheme://host[:port] without credentials, path or query: safe to show, log and store as a consent key."""
+    parts = urllib.parse.urlsplit(url.strip())
+    return f"{parts.scheme.lower()}://{parts.netloc.rpartition('@')[2].lower()}"
+
+
+INVALID_ENDPOINT = "invalid-endpoint"
+
+
+def sanitize_endpoint(url: str | None) -> str:
+    """The form of an http(s) URL that may be stored, logged and fingerprinted: scheme://host[:port][/path].
+    Username, password, query and fragment are dropped (any of them can carry a credential). Never use the result to send a request: it is not
+    the URL that is called. A URL without a scheme is read as http, like normalize_ollama_base. Anything that does not parse as an http(s)
+    URL with a host gives INVALID_ENDPOINT, never a part of the input: a malformed value could still hold a secret.
+    shortcut: a secret placed in the path itself cannot be recognised, and is kept."""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    if "://" not in raw:
+        raw = "http://" + raw
+    try:
+        parts = urllib.parse.urlsplit(raw)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return INVALID_ENDPOINT
+    if parts.scheme.lower() not in ("http", "https") or not host:
+        return INVALID_ENDPOINT
+    shown = f"[{host}]" if ":" in host else host
+    return f"{parts.scheme.lower()}://{shown}{'' if port is None else f':{port}'}{parts.path}"
 
 
 def ollama_base(override: str | None = None) -> str:

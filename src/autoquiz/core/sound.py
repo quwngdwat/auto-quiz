@@ -1,5 +1,3 @@
-
-
 # Sounds: soft sine waves with an envelope, synthesized in memory and played asynchronously (non-blocking).
 try:
     import winsound
@@ -15,11 +13,13 @@ SFX = {
 
 _SFX_WAV: dict[str, bytes] = {}
 
+
 def _make_wav(notes, rate=22050):
     import io
     import math
     import struct
     import wave
+
     total = sum(int(rate * ms / 1000) for _f, ms, _v in notes) + int(rate * 0.25)
     mix = [0.0] * total
     pos = 0
@@ -41,6 +41,7 @@ def _make_wav(notes, rate=22050):
         w.setframerate(rate)
         w.writeframes(frames)
     return buf.getvalue()
+
 
 def sfx(kind):
     if winsound is None:

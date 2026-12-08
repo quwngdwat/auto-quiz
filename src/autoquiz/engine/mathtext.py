@@ -25,27 +25,51 @@ LATEX_SYMBOLS = dict(zip(_LATEX_WORDS[::2], _LATEX_WORDS[1::2], strict=True))
 
 _LATEX_IGNORED = set("left right big Big bigg Bigg displaystyle textstyle limits nolimits quad qquad".split())
 
-_LATEX_WRAPPERS = set(
-    "text textrm textbf textit texttt mathrm mathbf mathit mathsf mathtt mathcal boldsymbol operatorname mbox boxed"
-    .split()
-)
+_LATEX_WRAPPERS = set("text textrm textbf textit texttt mathrm mathbf mathit mathsf mathtt mathcal boldsymbol operatorname mbox boxed".split())
 
 _LATEX_FUNCS = set(
-    "sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh log ln lg exp lim max min sup inf det dim ker "
-    "gcd deg arg Pr mod".split()
+    "sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh log ln lg exp lim max min sup inf det dim ker gcd deg arg Pr mod".split()
 )
 
 _LATEX_ACCENTS = {
-    "bar": "\u0304", "overline": "\u0304", "hat": "\u0302", "widehat": "\u0302", "tilde": "\u0303",
-    "widetilde": "\u0303", "vec": "\u20d7", "overrightarrow": "\u20d7", "dot": "\u0307", "ddot": "\u0308",
+    "bar": "\u0304",
+    "overline": "\u0304",
+    "hat": "\u0302",
+    "widehat": "\u0302",
+    "tilde": "\u0303",
+    "widetilde": "\u0303",
+    "vec": "\u20d7",
+    "overrightarrow": "\u20d7",
+    "dot": "\u0307",
+    "ddot": "\u0308",
 }
 
 _BLACKBOARD = {"R": "ℝ", "N": "ℕ", "Z": "ℤ", "Q": "ℚ", "C": "ℂ"}
 
-_CHAR_MAP = str.maketrans({
-    "−": "-", "‒": "-", "–": "-", "∗": "*", "⋅": "·", "∙": "·", "∑": "Σ", "∏": "Π", "ϵ": "ε", "ϕ": "φ",
-    "ϑ": "θ", "µ": "μ", "⩽": "≤", "⩾": "≥", "′": "'", "’": "'", "‘": "'", "“": '"', "”": '"', "\u0305": "\u0304",
-})
+_CHAR_MAP = str.maketrans(
+    {
+        "−": "-",
+        "‒": "-",
+        "–": "-",
+        "∗": "*",
+        "⋅": "·",
+        "∙": "·",
+        "∑": "Σ",
+        "∏": "Π",
+        "ϵ": "ε",
+        "ϕ": "φ",
+        "ϑ": "θ",
+        "µ": "μ",
+        "⩽": "≤",
+        "⩾": "≥",
+        "′": "'",
+        "’": "'",
+        "‘": "'",
+        "“": '"',
+        "”": '"',
+        "\u0305": "\u0304",
+    }
+)
 
 _SUP = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ"
 
@@ -67,20 +91,21 @@ _SIGNIFICANT = re.compile(
 
 _TITLE_WORD = re.compile(r"(?<![\\\w])[A-Za-zÀ-ÖØ-öø-ɏḀ-ỿ]{2,}(?!\w)")
 
+
 def strip_markdown(line):
     """Remove bold/italic/code wrappers without eating real symbols (A*, *p, x**2)."""
     line = (line or "").strip()
     line = re.sub(r"^\*\*([^*]{1,20}?)\*\*(?=\s|$)", r"\1", line)  # "**3)** x", "**Answer:** x"
     while True:
-        m = re.fullmatch(
-            r"\*\*(?=\S)((?:(?!\*\*).)+)(?<=\S)\*\*|`([^`]+)`|\*(?=[^\s*])([^*]+)(?<=[^\s*])\*", line
-        )
+        m = re.fullmatch(r"\*\*(?=\S)((?:(?!\*\*).)+)(?<=\S)\*\*|`([^`]+)`|\*(?=[^\s*])([^*]+)(?<=[^\s*])\*", line)
         if not m:
             return line
         line = next(g for g in m.groups() if g is not None).strip()
 
+
 def join_math_lines(text, max_lines=12):
     """Put each multi-line formula ($$, \\[ \\], \\begin..\\end), and a bare 'n)' with its formula, on ONE line."""
+
     def count(pattern, part):
         return len(re.findall(pattern, part))
 
@@ -112,6 +137,7 @@ def join_math_lines(text, max_lines=12):
         out.append(cur)
     return "\n".join(out)
 
+
 def _read_arg(s, i):
     """LaTeX argument at s[i]: a {balanced group}, a \\command or one character -> (argument, next index)."""
     while i < len(s) and s[i] == " ":
@@ -121,20 +147,21 @@ def _read_arg(s, i):
     if s[i] == "{":
         depth = 0
         for j in range(i, len(s)):
-            if s[j] in "{}" and s[j - 1:j] != "\\":
+            if s[j] in "{}" and s[j - 1 : j] != "\\":
                 depth += 1 if s[j] == "{" else -1
                 if depth == 0:
-                    return s[i + 1:j], j + 1
-        return s[i + 1:], len(s)
+                    return s[i + 1 : j], j + 1
+        return s[i + 1 :], len(s)
     m = _LATEX_CMD.match(s, i)
     return (m.group(), m.end()) if m else (s[i], i + 1)
+
 
 def _latex(s):
     """Rewrite LaTeX commands to one Unicode / plain spelling."""
     out, i = [], 0
     while i < len(s):
         c = s[i]
-        if c in "^_" and s[i + 1:i + 2] == "{":
+        if c in "^_" and s[i + 1 : i + 2] == "{":
             arg, i = _read_arg(s, i + 1)
             a = _latex(arg).strip()
             out.append(c + (a if len(a) == 1 else f"({a})"))  # x^{2y} stays different from x^{2}y
@@ -145,7 +172,7 @@ def _latex(s):
             continue
         m = _LATEX_CMD.match(s, i)
         if not m:
-            nxt = s[i + 1:i + 2]
+            nxt = s[i + 1 : i + 2]
             if nxt and nxt in "{}%$#&_":
                 out.append(nxt)
             elif nxt and nxt in ",;:! ":
@@ -199,6 +226,7 @@ def _latex(s):
             out.append("\\" + name)  # unknown (also "\n" in code): keep as written
     return "".join(out)
 
+
 def _strip_math_delims(s):
     """Drop $..$, $$..$$, \\(..\\), \\[..\\] around formulas, but keep PHP/shell '$x' and regex '\\['."""
     s = re.sub(r"\$\$(.+?)\$\$", r"\1", s.strip(), flags=re.S)
@@ -212,54 +240,59 @@ def _strip_math_delims(s):
 
     def inline(m):
         body = m.group(1)
-        before = m.string[max(0, m.start() - 1):m.start()]
-        after = m.string[m.end():m.end() + 1]
+        before = m.string[max(0, m.start() - 1) : m.start()]
+        after = m.string[m.end() : m.end() + 1]
         tight = body == body.strip() and not (before.isalnum() or after.isalnum())
         return body if tight or _LATEXY.search(body) else m.group(0)
 
     return re.sub(r"(?<![\\$])\$(?!\$)([^$]+?)(?<![\\$])\$(?!\$)", inline, s)
 
+
 def _compat_char(m):
     out = unicodedata.normalize("NFKC", m.group()).replace("⁄", "/")
-    if "/" in out and m.string[max(0, m.start() - 1):m.start()].isdigit():
+    if "/" in out and m.string[max(0, m.start() - 1) : m.start()].isdigit():
         return f"({out})"
     return out
+
 
 @functools.lru_cache(maxsize=2048)
 def math_key(s):
     """One canonical spelling, so "$\\frac{1}{2}$", "½" and "1/2" compare equal. Case is preserved."""
     s = unicodedata.normalize("NFC", s or "")  # composed vs decomposed Vietnamese
     s = _strip_math_delims(s)
-    s = re.sub("[\U0001D400-\U0001D7FF¼-¾⅐-⅞]", _compat_char, s)  # 𝑥 -> x, ½ -> 1/2 (never touch ² here)
+    s = re.sub("[\U0001d400-\U0001d7ff¼-¾⅐-⅞]", _compat_char, s)  # 𝑥 -> x, ½ -> 1/2 (never touch ² here)
     s = s.translate(_CHAR_MAP)
     s = re.sub(f"[{_SUP}]+", lambda m: "^{" + m.group().translate(_SUP_MAP) + "}", s)
     s = re.sub(f"[{_SUB}]+", lambda m: "_{" + m.group().translate(_SUB_MAP) + "}", s)
     s = re.sub(r"\^\s*(?:\{\s*\\circ\s*\}|\\circ(?![A-Za-z]))", "°", s)
     s = s.replace("\\not\\in", "∉").replace("\\not=", "≠")
     s = _latex(s)
-    for ascii_op, symbol in (("<=>", "⇔"), ("<->", "↔"), ("<=", "≤"), (">=", "≥"),
-                             ("!=", "≠"), ("->", "→"), ("=>", "⇒")):
+    for ascii_op, symbol in (("<=>", "⇔"), ("<->", "↔"), ("<=", "≤"), (">=", "≥"), ("!=", "≠"), ("->", "→"), ("=>", "⇒")):
         s = s.replace(ascii_op, symbol)
-    s = re.sub(r"([\^_])(-\d+|\d{2,})", r"\1(\2)", s)           # x^10 == x^{10}
-    s = re.sub(r"([\^_])\((\w)\)", r"\1\2", s)                  # x^(2) == x^2
-    s = re.sub(r"_\((\w+)\)", r"_\1", s)                         # σ_{age} == σ_age
-    s = re.sub(r"([√∛∜])\((\d+|[^\W\d_])\)", r"\1\2", s)        # √(2) == √2
-    s = re.sub(r"(?<![\w)\]}])\(([\w.^]+)\)/", r"\1/", s)       # (2x)/3 == 2x/3
+    s = re.sub(r"([\^_])(-\d+|\d{2,})", r"\1(\2)", s)  # x^10 == x^{10}
+    s = re.sub(r"([\^_])\((\w)\)", r"\1\2", s)  # x^(2) == x^2
+    s = re.sub(r"_\((\w+)\)", r"_\1", s)  # σ_{age} == σ_age
+    s = re.sub(r"([√∛∜])\((\d+|[^\W\d_])\)", r"\1\2", s)  # √(2) == √2
+    s = re.sub(r"(?<![\w)\]}])\(([\w.^]+)\)/", r"\1/", s)  # (2x)/3 == 2x/3
     s = re.sub(r"/\((\d+|[^\W\d_](?:\^\w+)?)\)(?![\^!])", r"/\1", s)  # 1/(2) == 1/2
     return re.sub(r"\s+", " ", unicodedata.normalize("NFC", s)).strip()
+
 
 def _squash(s):
     return re.sub(r"\s+", "", s).rstrip(".;")
 
+
 def norm_text(s):
     """Case-sensitive comparison form (Σ≠σ, O(n)≠o(n))."""
     return _squash(math_key(strip_markdown((s or "").strip())))
+
 
 def signature(s):
     k = math_key(strip_markdown(s or "")).rstrip(".;")
     k = re.sub(r"(?<![\w\\])[Aa] (?=[a-zà-ỹ]{3,})", " ", k)  # the article in "a table" is not a variable
     k = re.sub(r"(?<=[^\W\d_]{2})[-'](?=[^\W\d_])", " ", k)  # hyphen / apostrophe inside a word
     return tuple(_SIGNIFICANT.findall(k))
+
 
 def loose_key(s):
     """norm_text that also ignores letter case where case cannot change the meaning."""

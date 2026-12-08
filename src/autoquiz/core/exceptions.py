@@ -1,5 +1,3 @@
-
-
 class RateLimited(Exception):
     def __init__(self, name, wait, reason="rate limited (429)"):
         super().__init__(f"{name}: {reason}, skipping for ~{int(wait)}s")

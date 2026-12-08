@@ -5,6 +5,7 @@
 
 (`benchmarks/evaluator.py` already belongs to the V2 runner, hence the different file name.)
 """
+
 import argparse
 import asyncio
 import json
@@ -44,7 +45,10 @@ def keyword_hits(item: dict[str, Any], explanation: str) -> float:
 
 
 async def evaluate(
-    items: list[dict[str, Any]], keys: dict[str, str], call: LLMCall | None = None, triage: TriageFn | None = None,
+    items: list[dict[str, Any]],
+    keys: dict[str, str],
+    call: LLMCall | None = None,
+    triage: TriageFn | None = None,
     root: Path = ROOT,
 ) -> list[Row]:
     kwargs: dict[str, Any] = {}
@@ -57,8 +61,17 @@ async def evaluate(
         with Image.open(root / item["image_ref"]) as opened:
             img = opened.convert("RGB")
         res: HybridResult = await execute_hybrid_pipeline(img, keys, **kwargs)
-        rows.append(Row(item["id"], item["category"], item["correct_answer"], res.answer or "-", res.latency_ms, res.path or "-",
-                        keyword_hits(item, res.explanation)))
+        rows.append(
+            Row(
+                item["id"],
+                item["category"],
+                item["correct_answer"],
+                res.answer or "-",
+                res.latency_ms,
+                res.path or "-",
+                keyword_hits(item, res.explanation),
+            )
+        )
     return rows
 
 

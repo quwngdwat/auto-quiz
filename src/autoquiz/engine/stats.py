@@ -10,6 +10,7 @@ def agrees(row, name):
         return keys[name] == row["final_key"]
     return same_answer((row.get("answers") or {}).get(name), row.get("final") or "")
 
+
 def load_dynamic_weights(rows, min_samples=8):
     """Adjust voting multipliers from graded history.
 
@@ -36,6 +37,7 @@ def load_dynamic_weights(rows, min_samples=8):
         if n >= min_samples:
             acc = (good + 1) / (n + 2)
             DYN_MULT[name] = round(min(1.6, max(0.5, 0.4 + 1.2 * acc)), 2)
+
 
 def stats_text(rows):
     if not rows:
@@ -78,8 +80,7 @@ def stats_text(rows):
         for name, (good, bad) in sorted(ok.items(), key=lambda kv: -kv[1][0] / max(sum(kv[1]), 1)):
             out.append(f"{name:<34}{good:>3} right / {bad:>3} wrong  ({100 * good / max(good + bad, 1):.0f}%)")
         if DYN_MULT:
-            out += ["", "Weights auto-adjusted by real accuracy: " +
-                    ", ".join(f"{k.split('/', 1)[1]} x{v}" for k, v in sorted(DYN_MULT.items()))]
+            out += ["", "Weights auto-adjusted by real accuracy: " + ", ".join(f"{k.split('/', 1)[1]} x{v}" for k, v in sorted(DYN_MULT.items()))]
         if final_right < len(labeled):
             out += ["Note: when graded Wrong, disagreeing models are not credited (true answer unknown)."]
     else:

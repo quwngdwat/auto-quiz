@@ -5,6 +5,7 @@
    models join at once, and the fast request keeps running: whoever returns valid JSON first wins.
 3. The winner cancels every other task immediately.
 """
+
 import asyncio
 import json
 import re
@@ -28,6 +29,7 @@ LLMCall = Callable[..., Coroutine[Any, Any, tuple[str, str, float]]]
 TriageFn = Callable[[Image.Image], Awaitable[TriageResult]]
 
 _LETTER_RE = re.compile(r"(?i)^\(?([A-D])(?:[\).:\s]|$)")
+_PARTIAL_RE = re.compile(r'"answer"\s*:\s*"([^"\\]{1,300})"')
 
 
 @dataclass
@@ -46,6 +48,21 @@ class HybridResult:
         return bool(self.answer)
 
 
+def _clean_answer(answer: str) -> str | None:
+    answer = answer.strip()
+    if not valid_answer(answer) or len(answer) > 300:
+        return None
+    if m := _LETTER_RE.match(answer):
+        return m.group(1).upper()
+    return "ABCD"[int(answer) - 1] if answer in ("1", "2", "3", "4") else answer
+
+
+def partial_answer(text: str) -> str | None:
+    """The answer of a JSON reply that is still streaming, as soon as its closing quote has arrived."""
+    m = _PARTIAL_RE.search(text)
+    return _clean_answer(m.group(1)) if m else None
+
+
 def parse_json_answer(text: str) -> tuple[str, str] | None:
     """{"answer": ..., "explanation": ...} -> (answer, explanation); None for anything else, "CANNOT" included.
     Tolerates code fences and chatter around the object. "B) 15" and 2 become "B"."""
@@ -59,13 +76,9 @@ def parse_json_answer(text: str) -> tuple[str, str] | None:
         return None
     if not isinstance(obj, dict) or not isinstance(obj.get("answer"), (str, int)):
         return None
-    answer = str(obj["answer"]).strip()
-    if not valid_answer(answer) or len(answer) > 300:
+    answer = _clean_answer(str(obj["answer"]))
+    if answer is None:
         return None
-    if m := _LETTER_RE.match(answer):
-        answer = m.group(1).upper()
-    elif answer in ("1", "2", "3", "4"):
-        answer = "ABCD"[int(answer) - 1]
     return answer, str(obj.get("explanation") or "").strip()[:300]
 
 
@@ -74,7 +87,9 @@ def _usable(target: Target, keys: dict[str, str], cooldown: dict[str, float]) ->
 
 
 def pick_targets(
-    keys: dict[str, str], cooldown: dict[str, float] | None = None, local: Target | None = None,
+    keys: dict[str, str],
+    cooldown: dict[str, float] | None = None,
+    local: Target | None = None,
 ) -> tuple[list[Target], list[Target]]:
     """-> (text-only fast-path targets, vision targets). Free OpenRouter models only when nothing else can see."""
     cooldown = cooldown or {}
@@ -84,6 +99,18 @@ def pick_targets(
     if local is not None and _usable(local, keys, cooldown):
         main.append(local)
     return fast, main or vision
+
+
+def _delta_callback(name: str, on_partial: Callable[[str, str], None]) -> Callable[[str], None]:
+    last: list[str] = []
+
+    def on_delta(text: str) -> None:
+        answer = partial_answer(text)
+        if answer and answer not in last:
+            last[:] = [answer]
+            on_partial(name, answer)
+
+    return on_delta
 
 
 def run_sync(coro: Awaitable[Any]) -> Any:
@@ -107,9 +134,12 @@ async def execute_hybrid_pipeline(
     local: Target | None = None,
     fast_timeout: float = FAST_PATH_TIMEOUT,
     deadline: float = HARD_DEADLINE,
+    on_partial: Callable[[str, str], None] | None = None,
 ) -> HybridResult:
     """Never raises for provider problems: failures come back in `errors`. `call` is async and receives
-    (provider, key, model, messages, cancelled=..., json_reply=True, max_retries=0, max_timeout=...)."""
+    (provider, key, model, messages, cancelled=..., json_reply=True, max_retries=0, max_timeout=...) and, when
+    `on_partial(provider/model, answer)` is given, on_delta=... to stream: it fires from provider threads as soon as
+    a model's answer is readable, long before its explanation and closing brace arrive."""
     t0 = time.perf_counter()
     stop = threading.Event()
     result = HybridResult()
@@ -119,11 +149,20 @@ async def execute_hybrid_pipeline(
 
     def launch(targets: list[Target], messages: list[dict[str, Any]], path: str) -> None:
         for prov, model, _kind in targets:
+            name = f"{prov}/{model}"
+            extra: dict[str, Any] = {"on_delta": _delta_callback(name, on_partial)} if on_partial else {}
             coro = call(
-                prov, keys[prov], model, messages,
-                cancelled=stop.is_set, json_reply=True, max_retries=0, max_timeout=max(1.0, deadline),
+                prov,
+                keys[prov],
+                model,
+                messages,
+                cancelled=stop.is_set,
+                json_reply=True,
+                max_retries=0,
+                max_timeout=max(1.0, deadline),
+                **extra,
             )
-            tasks[asyncio.create_task(coro)] = (f"{prov}/{model}", path)
+            tasks[asyncio.create_task(coro)] = (name, path)
 
     async def launch_vision() -> None:
         url = jpeg_data_url(await jpeg_task)
@@ -169,9 +208,7 @@ async def execute_hybrid_pipeline(
                 result.provider, result.path = name, path
                 result.latency_ms = (time.perf_counter() - t0) * 1000
                 break
-            if not vision_started and not result.ok and (
-                time.perf_counter() >= fast_deadline or not any(p == "fast" for _n, p in tasks.values())
-            ):
+            if not vision_started and not result.ok and (time.perf_counter() >= fast_deadline or not any(p == "fast" for _n, p in tasks.values())):
                 await launch_vision()  # fast path failed or is too slow: vision joins, fast keeps running
                 vision_started = True
     finally:

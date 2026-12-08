@@ -31,9 +31,7 @@ REFUSAL = re.compile(
 )
 
 # "3) x", "B. x", "(2) x" - but not "3.14", "-5", "D-latch" or "1 : 2"   (see match_head)
-HEAD_RE = re.compile(
-    r"^(?:[-•]\s+)?([\*\(\[#>\s]{0,3})([1-6A-Fa-f])(?:(\s*[\)\]]|\.(?=\s|$)|:(?=\s|$)|\s*-(?=\s))\s*(.*))?$"
-)
+HEAD_RE = re.compile(r"^(?:[-•]\s+)?([\*\(\[#>\s]{0,3})([1-6A-Fa-f])(?:(\s*[\)\]]|\.(?=\s|$)|:(?=\s|$)|\s*-(?=\s))\s*(.*))?$")
 
 # "Answer: B", "Đáp án đúng là 3" - uppercase only, and not the start of a formula such as 2^10 or C(5,2)
 MARKED_RE = re.compile(
@@ -57,11 +55,14 @@ ANS_SPLIT = re.compile(r"^(?:Option\s*)?([1-6])(?:\)\s*(.*))?$", re.S)
 OPT_LINE = re.compile(r"^\s*([1-6])\s*(\)|[\.\:](?=\s))\s*(.+?)\s*$")
 OPT_ALPHA_LINE = re.compile(r"^\s*([A-F])\s*(\)|[\.\:](?=\s))\s*(.+?)\s*$")
 
+
 def is_refusal(text):
     return bool(REFUSAL.match((text or "").strip()))
 
+
 def valid_answer(ans):
     return bool(ans) and not is_refusal((ans or "").strip())
+
 
 def match_head(line):
     """HEAD_RE match, unless the line is really a formula ("a - b", "e - 1", "(a)^2")."""
@@ -73,10 +74,11 @@ def match_head(line):
         return None
     if sep == "." and m.group(2).isalpha() and rest[:1].islower():
         return None
-    after = line[m.end(3):m.end(3) + 1]
+    after = line[m.end(3) : m.end(3) + 1]
     if "(" in m.group(1) and sep == ")" and after and after in "^_+-*/=<>·×÷(":
         return None
     return m
+
 
 def boxed_answer(text):
     """The content of the last \\boxed{...} that reasoning models like to end with."""
@@ -93,9 +95,11 @@ def boxed_answer(text):
         return f"{LETTER_TO_NUM.get(idx, idx)}) {m.group(4).strip()}"
     return content or None
 
+
 def strip_thinking(text):
     """Drop reasoning blocks, also unclosed ones: reasoning is not the answer."""
     return re.sub(r"<think>.*?(?:</think>|\Z)", "", text or "", flags=re.S).split("</think>")[-1].strip()
+
 
 JSON_ANSWER_KEYS = ("answer", "final_answer", "choice", "option", "selected", "result", "đáp án", "dap_an")
 JSON_CHOICE_KEYS = ("choice", "option", "selected")
@@ -183,7 +187,7 @@ def parse_answer(text, _allow_json: bool = True):
         listed = [str(k) for k in range(1, len(nums))]
         if nums[:-1] == listed and nums[-1] in listed:  # one full list, then the chosen line again
             return numbered(heads[-1][1])
-        for ln in reversed(lines[heads[0][0] + 1:]):
+        for ln in reversed(lines[heads[0][0] + 1 :]):
             said = None if match_head(ln) else MARKED_RE.search(ln)
             if said:
                 return f"Option {LETTER_TO_NUM.get(said.group(1), said.group(1))}"
@@ -210,11 +214,13 @@ def parse_answer(text, _allow_json: bool = True):
     free = re.sub(r"^(?:answer|đáp án)\s*[:\-]\s*", "", first, flags=re.I)
     return free if len(free) <= 600 else free[:600] + "…"  # a cut formula is useless
 
+
 def answer_key(ans):
     m = re.match(r"^(?:Option\s*)?([1-6])(?:\)|$)", ans or "")
     if m:
         return m.group(1)
     return loose_key(ans)
+
 
 def parse_options(transcript):
     """Return the choices: the LAST consecutive 1, 2, 3... run, preferring the 'n)' style.
@@ -247,6 +253,7 @@ def parse_options(transcript):
     paren = [r for r in runs if r[0] == ")"]
     return (paren or runs)[-1][1]
 
+
 def _list_ids(s):
     """'{SV01, SV02}' -> [1, 2]. Only for real lists of IDs, never for single values like 2.5 or x^2+1."""
     s = (s or "").strip()
@@ -257,6 +264,7 @@ def _list_ids(s):
         return None
     ms = [re.fullmatch(r"(?:[^\W\d_]+[_\-]?)?(\d+)", x) for x in items]
     return [int(m.group(1)) for m in ms] if all(ms) else None
+
 
 def similarity_score(content, opt_text):
     t1, t2 = norm_text(content), norm_text(opt_text)
@@ -273,8 +281,10 @@ def similarity_score(content, opt_text):
         return min(ratio, 0.89)  # looks alike but a number, operator or symbol differs
     return ratio
 
+
 def resolve_answer(ans, opts):
     """-> (choice number or None, choice text, number_was_corrected)"""
+
     def matching(text):
         for key in (norm_text, loose_key):  # case-sensitive first
             want = key(text)
@@ -310,10 +320,7 @@ def resolve_answer(ans, opts):
         return pick, opts[pick], pick != idx
     # Fuzzy: never move a vote to a choice whose numbers/operators/symbols differ.
     sig, ids = signature(content), _list_ids(math_key(content))
-    scores = {
-        i: similarity_score(content, t) for i, t in opts.items()
-        if signature(t) == sig or (ids and ids == _list_ids(math_key(t)))
-    }
+    scores = {i: similarity_score(content, t) for i, t in opts.items() if signature(t) == sig or (ids and ids == _list_ids(math_key(t)))}
     best = max(scores.values(), default=0.0)
     if best < 0.72:
         return idx, content, False
@@ -321,9 +328,11 @@ def resolve_answer(ans, opts):
     pick = idx if idx in near else max(near, key=lambda i: scores[i])
     return pick, opts[pick], pick != idx
 
+
 def vote_key(ans, opts):
     idx = resolve_answer(ans, opts)[0]
     return str(idx) if idx is not None else answer_key(ans)
+
 
 def same_answer(a, b):
     if not a or not b:

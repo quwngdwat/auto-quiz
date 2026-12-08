@@ -122,22 +122,52 @@ def _reset_sct(factory):
     return sct
 
 
-def _grab_with_target(region=None):
+def split_region(region) -> tuple[object, int]:
+    """A saved region is a legacy box/dict (primary monitor) or {"box": ..., "monitor": N}."""
+    if isinstance(region, dict) and "box" in region:
+        return region["box"], int(region.get("monitor") or 1)
+    return region, 1
+
+
+def pick_monitor(monitors: list[dict[str, int]], index: int) -> dict[str, int]:
+    """monitors[0] is the virtual desktop; an unplugged monitor falls back to the primary one."""
+    return monitors[index] if 1 <= index < len(monitors) else monitors[1]
+
+
+def monitor_index_at(monitors: list[dict[str, int]], x: int, y: int) -> int:
+    for i, m in enumerate(monitors[1:], start=1):
+        if m["left"] <= x < m["left"] + m["width"] and m["top"] <= y < m["top"] + m["height"]:
+            return i
+    return 1
+
+
+def monitor_info(index: int = 1) -> dict[str, int]:
+    sct, _ = _get_sct()
+    return dict(pick_monitor(sct.monitors, index))
+
+
+def monitor_at(x: int, y: int) -> int:
+    sct, _ = _get_sct()
+    return monitor_index_at(sct.monitors, x, y)
+
+
+def _grab_with_target(region=None, monitor: int = 1):
+    box, idx = split_region(region) if region else (None, monitor)
     sct, factory = _get_sct()
     try:
-        mon = sct.monitors[1]
-        target = normalize_region_rect(region, mon) if region else mon
+        mon = pick_monitor(sct.monitors, idx)
+        target = normalize_region_rect(box, mon) if box else mon
         shot = sct.grab(target)
     except Exception:
         sct = _reset_sct(factory)
-        mon = sct.monitors[1]
-        target = normalize_region_rect(region, mon) if region else mon
+        mon = pick_monitor(sct.monitors, idx)
+        target = normalize_region_rect(box, mon) if box else mon
         shot = sct.grab(target)
     return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
 
 
-def grab_screen():
-    return _grab_with_target(None)
+def grab_screen(monitor: int = 1):
+    return _grab_with_target(None, monitor)
 
 
 def grab(region=None):

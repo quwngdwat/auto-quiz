@@ -1,0 +1,2702 @@
+{
+  "evaluator_version": "1.0.0",
+  "verdict": "PASSED",
+  "experiment": "experiments/sample_mock_experiment",
+  "experiment_id": "sample-mock-001",
+  "execution_mode": "mock",
+  "banner": "MOCK / NOT REAL PROVIDER EVIDENCE",
+  "limits": [
+    "Hashes show that a file was not changed after the manifest was written. They do not show that the inputs were true.",
+    "Provider request IDs are checked for consistency only. No ID was matched against any provider's own records here.",
+    "The ground truth is checked against the dataset file, not against the world: a wrong label in the dataset stays wrong.",
+    "The test lock detects a changed test set; it does not prevent one. Whoever can edit the repository can edit the set and its lock together.",
+    "The fitted-state fingerprint covers what each strategy reports as learned. It cannot see state a strategy does not report.",
+    "The percentile-bootstrap intervals are recomputed with the documented method and seed; a different method would differ."
+  ],
+  "checks": [
+    {
+      "name": "artifacts readable",
+      "status": "PASS",
+      "detail": "benchmark_results.json, experiment_manifest.json"
+    },
+    {
+      "name": "sha256 of benchmark_results.json",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "sha256 of benchmark_metadata.json",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "sha256 of benchmark_summary.md",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "sha256 of benchmark_comparison.csv",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "sha256 of provider_request_evidence.csv",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "sha256 of provider_attempt_ledger.jsonl",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "manifest lists benchmark_results.json",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "manifest lists benchmark_metadata.json",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "manifest lists provider_attempt_ledger.jsonl",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "predictions_hash",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "configuration_hash",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "seed equal in manifest and metadata",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "experiment_id present and equal",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "evidence_class matches execution_mode",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "mock label",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "config_fingerprint equals the hash of the configuration snapshot",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "manifest and results carry the same configuration",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "configuration snapshot agrees on execution_mode",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "configuration snapshot agrees on seed",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "configuration snapshot agrees on dataset checksum",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "configuration snapshot agrees on dataset version",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "configuration snapshot agrees on test fingerprint",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "configuration snapshot agrees on strategies",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "configuration snapshot agrees on include_image",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "artifact has dataset manifest",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "artifact has test fingerprint",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "artifact has ground truth reference",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "artifact has raw predictions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "artifact has usage and cost evidence",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "artifact has evaluation report",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "artifact has evaluator version",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dataset hash recomputed from the files",
+      "status": "PASS",
+      "detail": "c66b04faad632387"
+    },
+    {
+      "name": "dataset hash equals the dataset's own manifest",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "ground truth records match the questions and use only allowed methods",
+      "status": "PASS",
+      "detail": "211 records"
+    },
+    {
+      "name": "split manifest equals the splits in the question files",
+      "status": "PASS",
+      "detail": "ids and hashes recomputed"
+    },
+    {
+      "name": "every question is in exactly one split",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "the experiment ran on the recorded splits",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "the experiment ran on this test set",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "the test set is the locked one",
+      "status": "PASS",
+      "detail": "95226ad304e2c952"
+    },
+    {
+      "name": "test lock history is coherent",
+      "status": "PASS",
+      "detail": "1 entry"
+    },
+    {
+      "name": "the experiment manifest records this lock",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "fitted state unchanged by validation and test scoring",
+      "status": "PASS",
+      "detail": "9 strategies"
+    },
+    {
+      "name": "image benchmark used test images only",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "question ids unique",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "ground truth fields present",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "split counts equal the dataset files",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "image question count",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "verification breakdown equals the ground truth file",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "label verification",
+      "status": "INFO",
+      "detail": "no scored question is independently verified: {'author_asserted': 211}. Accuracy rests on labels nobody else checked"
+    },
+    {
+      "name": "no identical question text across splits",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: no duplicated predictions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: only test-split questions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: every test question has a prediction",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: split of each prediction equals the dataset's",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: ground truth and category equal the dataset",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: 'correct' recomputed from the label and the dataset answer",
+      "status": "PASS",
+      "detail": "35 multiple-choice/open rows agree"
+    },
+    {
+      "name": "majority: no duplicated predictions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: only test-split questions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: every test question has a prediction",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: split of each prediction equals the dataset's",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: ground truth and category equal the dataset",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: 'correct' recomputed from the label and the dataset answer",
+      "status": "PASS",
+      "detail": "35 multiple-choice/open rows agree"
+    },
+    {
+      "name": "weighted: no duplicated predictions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: only test-split questions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: every test question has a prediction",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: split of each prediction equals the dataset's",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: ground truth and category equal the dataset",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: 'correct' recomputed from the label and the dataset answer",
+      "status": "PASS",
+      "detail": "35 multiple-choice/open rows agree"
+    },
+    {
+      "name": "dynamic: no duplicated predictions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: only test-split questions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: every test question has a prediction",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: split of each prediction equals the dataset's",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: ground truth and category equal the dataset",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: 'correct' recomputed from the label and the dataset answer",
+      "status": "PASS",
+      "detail": "35 multiple-choice/open rows agree"
+    },
+    {
+      "name": "adaptive_base: no duplicated predictions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: only test-split questions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: every test question has a prediction",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: split of each prediction equals the dataset's",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: ground truth and category equal the dataset",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: 'correct' recomputed from the label and the dataset answer",
+      "status": "PASS",
+      "detail": "35 multiple-choice/open rows agree"
+    },
+    {
+      "name": "domain: no duplicated predictions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: only test-split questions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: every test question has a prediction",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: split of each prediction equals the dataset's",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: ground truth and category equal the dataset",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: 'correct' recomputed from the label and the dataset answer",
+      "status": "PASS",
+      "detail": "35 multiple-choice/open rows agree"
+    },
+    {
+      "name": "confidence: no duplicated predictions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: only test-split questions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: every test question has a prediction",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: split of each prediction equals the dataset's",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: ground truth and category equal the dataset",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: 'correct' recomputed from the label and the dataset answer",
+      "status": "PASS",
+      "detail": "35 multiple-choice/open rows agree"
+    },
+    {
+      "name": "complementarity: no duplicated predictions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: only test-split questions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: every test question has a prediction",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: split of each prediction equals the dataset's",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: ground truth and category equal the dataset",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: 'correct' recomputed from the label and the dataset answer",
+      "status": "PASS",
+      "detail": "35 multiple-choice/open rows agree"
+    },
+    {
+      "name": "adaptive: no duplicated predictions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: only test-split questions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: every test question has a prediction",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: split of each prediction equals the dataset's",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: ground truth and category equal the dataset",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: 'correct' recomputed from the label and the dataset answer",
+      "status": "PASS",
+      "detail": "35 multiple-choice/open rows agree"
+    },
+    {
+      "name": "single: evaluated_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: coverage",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: accuracy_all",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: accuracy_answered",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: precision",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: recall",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: macro_f1",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: micro_f1",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: accuracy_ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: mean_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: median_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: p95_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: min_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: max_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: requests_per_question",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: timeout_rate",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: error_rate",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: input_tokens not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: input_tokens",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: output_tokens not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: output_tokens",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: cost not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: unknown_cost_questions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: total_cost_usd",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: cost_per_correct_answer_usd",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: evaluated_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: coverage",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: accuracy_all",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: accuracy_answered",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: precision",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: recall",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: macro_f1",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: micro_f1",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: accuracy_ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: mean_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: median_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: p95_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: min_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: max_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: requests_per_question",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: timeout_rate",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: error_rate",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: input_tokens not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: input_tokens",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: output_tokens not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: output_tokens",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: cost not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: unknown_cost_questions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: total_cost_usd",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: cost_per_correct_answer_usd",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: brier",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: ece",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: evaluated_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: coverage",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: accuracy_all",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: accuracy_answered",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: precision",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: recall",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: macro_f1",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: micro_f1",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: accuracy_ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: mean_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: median_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: p95_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: min_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: max_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: requests_per_question",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: timeout_rate",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: error_rate",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: input_tokens not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: input_tokens",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: output_tokens not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: output_tokens",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: cost not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: unknown_cost_questions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: total_cost_usd",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: cost_per_correct_answer_usd",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: brier",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: ece",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: evaluated_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: coverage",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: accuracy_all",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: accuracy_answered",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: precision",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: recall",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: macro_f1",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: micro_f1",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: accuracy_ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: mean_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: median_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: p95_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: min_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: max_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: requests_per_question",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: timeout_rate",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: error_rate",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: input_tokens not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: input_tokens",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: output_tokens not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: output_tokens",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: cost not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: unknown_cost_questions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: total_cost_usd",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: cost_per_correct_answer_usd",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: brier",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: ece",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: evaluated_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: coverage",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: accuracy_all",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: accuracy_answered",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: precision",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: recall",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: macro_f1",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: micro_f1",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: accuracy_ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: mean_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: median_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: p95_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: min_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: max_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: requests_per_question",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: timeout_rate",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: error_rate",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: input_tokens not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: input_tokens",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: output_tokens not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: output_tokens",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: cost not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: unknown_cost_questions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: total_cost_usd",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: cost_per_correct_answer_usd",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: brier",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: ece",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: evaluated_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: coverage",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: accuracy_all",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: accuracy_answered",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: precision",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: recall",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: macro_f1",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: micro_f1",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: accuracy_ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: mean_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: median_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: p95_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: min_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: max_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: requests_per_question",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: timeout_rate",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: error_rate",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: input_tokens not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: input_tokens",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: output_tokens not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: output_tokens",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: cost not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: unknown_cost_questions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: total_cost_usd",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: cost_per_correct_answer_usd",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: brier",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: ece",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: evaluated_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: coverage",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: accuracy_all",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: accuracy_answered",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: precision",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: recall",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: macro_f1",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: micro_f1",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: accuracy_ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: mean_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: median_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: p95_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: min_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: max_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: requests_per_question",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: timeout_rate",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: error_rate",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: input_tokens not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: input_tokens",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: output_tokens not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: output_tokens",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: cost not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: unknown_cost_questions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: total_cost_usd",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: cost_per_correct_answer_usd",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: brier",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: ece",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: evaluated_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: coverage",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: accuracy_all",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: accuracy_answered",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: precision",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: recall",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: macro_f1",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: micro_f1",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: accuracy_ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: mean_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: median_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: p95_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: min_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: max_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: requests_per_question",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: timeout_rate",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: error_rate",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: input_tokens not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: input_tokens",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: output_tokens not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: output_tokens",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: cost not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: unknown_cost_questions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: total_cost_usd",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: cost_per_correct_answer_usd",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: brier",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: ece",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: evaluated_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: coverage",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: accuracy_all",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: accuracy_answered",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: precision",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: recall",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: macro_f1",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: micro_f1",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: accuracy_ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: mean_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: median_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: p95_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: min_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: max_s",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: requests_per_question",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: timeout_rate",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: error_rate",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: input_tokens not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: input_tokens",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: output_tokens not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: output_tokens",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: cost not negative",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: unknown_cost_questions",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: total_cost_usd",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: cost_per_correct_answer_usd",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: brier",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: ece",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "single: accuracy_all in benchmark_comparison.csv",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "majority: accuracy_all in benchmark_comparison.csv",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "weighted: accuracy_all in benchmark_comparison.csv",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "dynamic: accuracy_all in benchmark_comparison.csv",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive_base: accuracy_all in benchmark_comparison.csv",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "domain: accuracy_all in benchmark_comparison.csv",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "confidence: accuracy_all in benchmark_comparison.csv",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "complementarity: accuracy_all in benchmark_comparison.csv",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "adaptive: accuracy_all in benchmark_comparison.csv",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "per-model accuracy recomputed",
+      "status": "INFO",
+      "detail": "only replies that gave a valid option; failed calls are not counted here"
+    },
+    {
+      "name": "paired domain vs adaptive_base: paired_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired domain vs adaptive_base: accuracy_delta",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired domain vs adaptive_base: ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired domain vs adaptive_base: mcnemar_p",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired domain vs adaptive_base: category database",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired domain vs adaptive_base: category general_knowledge",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired domain vs adaptive_base: category mathematics",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired domain vs adaptive_base: category networking",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired domain vs adaptive_base: category programming",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired confidence vs adaptive_base: paired_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired confidence vs adaptive_base: accuracy_delta",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired confidence vs adaptive_base: ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired confidence vs adaptive_base: mcnemar_p",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired confidence vs adaptive_base: category database",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired confidence vs adaptive_base: category general_knowledge",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired confidence vs adaptive_base: category mathematics",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired confidence vs adaptive_base: category networking",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired confidence vs adaptive_base: category programming",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired complementarity vs adaptive_base: paired_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired complementarity vs adaptive_base: accuracy_delta",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired complementarity vs adaptive_base: ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired complementarity vs adaptive_base: mcnemar_p",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired complementarity vs adaptive_base: category database",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired complementarity vs adaptive_base: category general_knowledge",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired complementarity vs adaptive_base: category mathematics",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired complementarity vs adaptive_base: category networking",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired complementarity vs adaptive_base: category programming",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs adaptive_base: paired_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs adaptive_base: accuracy_delta",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs adaptive_base: ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs adaptive_base: mcnemar_p",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs adaptive_base: category database",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs adaptive_base: category general_knowledge",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs adaptive_base: category mathematics",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs adaptive_base: category networking",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs adaptive_base: category programming",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs single: paired_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs single: accuracy_delta",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs single: ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs single: mcnemar_p",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs majority: paired_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs majority: accuracy_delta",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs majority: ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs majority: mcnemar_p",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs majority: category database",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs majority: category general_knowledge",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs majority: category mathematics",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs majority: category networking",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs majority: category programming",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs weighted: paired_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs weighted: accuracy_delta",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs weighted: ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs weighted: mcnemar_p",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs weighted: category database",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs weighted: category general_knowledge",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs weighted: category mathematics",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs weighted: category networking",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs weighted: category programming",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs dynamic: paired_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs dynamic: accuracy_delta",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs dynamic: ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs dynamic: mcnemar_p",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs dynamic: category database",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs dynamic: category general_knowledge",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs dynamic: category mathematics",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs dynamic: category networking",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs dynamic: category programming",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs domain: paired_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs domain: accuracy_delta",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs domain: ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs domain: mcnemar_p",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs domain: category database",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs domain: category general_knowledge",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs domain: category mathematics",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs domain: category networking",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive vs domain: category programming",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired majority vs single: paired_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired majority vs single: accuracy_delta",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired majority vs single: ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired majority vs single: mcnemar_p",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired weighted vs single: paired_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired weighted vs single: accuracy_delta",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired weighted vs single: ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired weighted vs single: mcnemar_p",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired dynamic vs single: paired_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired dynamic vs single: accuracy_delta",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired dynamic vs single: ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired dynamic vs single: mcnemar_p",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive_base vs single: paired_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive_base vs single: accuracy_delta",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive_base vs single: ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired adaptive_base vs single: mcnemar_p",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired domain vs single: paired_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired domain vs single: accuracy_delta",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired domain vs single: ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired domain vs single: mcnemar_p",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired confidence vs single: paired_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired confidence vs single: accuracy_delta",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired confidence vs single: ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired confidence vs single: mcnemar_p",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired complementarity vs single: paired_n",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired complementarity vs single: accuracy_delta",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired complementarity vs single: ci_95",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "paired complementarity vs single: mcnemar_p",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "ledger starts with its header line",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "evidence columns",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "verification_status limited to what the artifact can show",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "provider_id_available rows carry a provider id",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "mock run carries no provider evidence",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "one evidence row per real HTTP attempt (cache hits excluded)",
+      "status": "PASS",
+      "detail": "0 rows"
+    },
+    {
+      "name": "ledger calls numbered 1..n without gaps",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "ledger sessions never go backwards",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "every ledger call is internally consistent",
+      "status": "PASS",
+      "detail": "0 calls"
+    },
+    {
+      "name": "evidence CSV rows equal the ledger's attempts, in order",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "no provider id shared by two different calls",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "every cache hit has an original call in this experiment",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "strategies read the same model outputs (shared responses)",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "summary header matches execution mode",
+      "status": "PASS",
+      "detail": ""
+    }
+  ],
+  "recomputed": {
+    "missing_evidence": [
+      "no ground-truth label is independently verified"
+    ],
+    "split_hashes": {
+      "splits:train": "a845cd982a102f5a852900b2fd2b38e769a5519249d322c447ef2658c41d1691",
+      "splits:validation": "dc17458b20d8714391b6fbfaffc9920f89912dc098d8d352af0aacf5d5dc4fc6",
+      "splits:test": "c6a7583fea7b2fc4daf4f02ccf9fcd3af0be76c5ec44c972089b716d4688bbae",
+      "image_splits:train": "73fee8a43ac0e43f5e9b510e1afaa140077f2a88a050cd97e3fbc9411b5fca78",
+      "image_splits:validation": "b61007f3d4cb480847c1021c7ec6cd9721d60736f7bf4e82ca4dc8e016ca3fef",
+      "image_splits:test": "c74bfcbf5664f8fa8c7672f22274d25b43e30bcd594a11eb07621391dbdd9618"
+    },
+    "test_fingerprint": "95226ad304e2c95295e3cfbdd12f7c76a10cca6636724a1a0db95126a1dd1467",
+    "verification_breakdown": {
+      "author_asserted": 211
+    },
+    "single": {
+      "evaluated_n": 35,
+      "coverage": 0.9714,
+      "accuracy_all": 0.8571,
+      "accuracy_answered": 0.8824,
+      "precision": 0.8875,
+      "recall": 0.8542,
+      "macro_f1": 0.8685,
+      "micro_f1": 0.8696,
+      "accuracy_ci_95": [
+        0.7143,
+        0.9714
+      ]
+    },
+    "majority": {
+      "evaluated_n": 35,
+      "coverage": 1.0,
+      "accuracy_all": 0.9714,
+      "accuracy_answered": 0.9714,
+      "precision": 0.975,
+      "recall": 0.9688,
+      "macro_f1": 0.9702,
+      "micro_f1": 0.9714,
+      "accuracy_ci_95": [
+        0.9143,
+        1.0
+      ]
+    },
+    "weighted": {
+      "evaluated_n": 35,
+      "coverage": 1.0,
+      "accuracy_all": 0.9714,
+      "accuracy_answered": 0.9714,
+      "precision": 0.975,
+      "recall": 0.9688,
+      "macro_f1": 0.9702,
+      "micro_f1": 0.9714,
+      "accuracy_ci_95": [
+        0.9143,
+        1.0
+      ]
+    },
+    "dynamic": {
+      "evaluated_n": 35,
+      "coverage": 1.0,
+      "accuracy_all": 0.9714,
+      "accuracy_answered": 0.9714,
+      "precision": 0.975,
+      "recall": 0.9688,
+      "macro_f1": 0.9702,
+      "micro_f1": 0.9714,
+      "accuracy_ci_95": [
+        0.9143,
+        1.0
+      ]
+    },
+    "adaptive_base": {
+      "evaluated_n": 35,
+      "coverage": 1.0,
+      "accuracy_all": 0.9714,
+      "accuracy_answered": 0.9714,
+      "precision": 0.975,
+      "recall": 0.9688,
+      "macro_f1": 0.9702,
+      "micro_f1": 0.9714,
+      "accuracy_ci_95": [
+        0.9143,
+        1.0
+      ]
+    },
+    "domain": {
+      "evaluated_n": 35,
+      "coverage": 1.0,
+      "accuracy_all": 0.9429,
+      "accuracy_answered": 0.9429,
+      "precision": 0.9545,
+      "recall": 0.941,
+      "macro_f1": 0.9436,
+      "micro_f1": 0.9429,
+      "accuracy_ci_95": [
+        0.8571,
+        1.0
+      ]
+    },
+    "confidence": {
+      "evaluated_n": 35,
+      "coverage": 1.0,
+      "accuracy_all": 0.9714,
+      "accuracy_answered": 0.9714,
+      "precision": 0.975,
+      "recall": 0.9688,
+      "macro_f1": 0.9702,
+      "micro_f1": 0.9714,
+      "accuracy_ci_95": [
+        0.9143,
+        1.0
+      ]
+    },
+    "complementarity": {
+      "evaluated_n": 35,
+      "coverage": 1.0,
+      "accuracy_all": 0.9714,
+      "accuracy_answered": 0.9714,
+      "precision": 0.975,
+      "recall": 0.9688,
+      "macro_f1": 0.9702,
+      "micro_f1": 0.9714,
+      "accuracy_ci_95": [
+        0.9143,
+        1.0
+      ]
+    },
+    "adaptive": {
+      "evaluated_n": 35,
+      "coverage": 1.0,
+      "accuracy_all": 0.9429,
+      "accuracy_answered": 0.9429,
+      "precision": 0.9545,
+      "recall": 0.941,
+      "macro_f1": 0.9436,
+      "micro_f1": 0.9429,
+      "accuracy_ci_95": [
+        0.8571,
+        1.0
+      ]
+    },
+    "per_model_accuracy_valid_answers_only": {
+      "gemini/gemini-3.1-flash-lite": {
+        "n": 33,
+        "accuracy": 0.7879
+      },
+      "gemini/gemini-3.5-flash-lite": {
+        "n": 32,
+        "accuracy": 0.75
+      },
+      "groq/openai/gpt-oss-120b": {
+        "n": 33,
+        "accuracy": 0.8788
+      },
+      "groq/openai/gpt-oss-20b": {
+        "n": 32,
+        "accuracy": 0.7188
+      },
+      "groq/qwen/qwen3.8-27b": {
+        "n": 34,
+        "accuracy": 0.7353
+      }
+    },
+    "paired": {
+      "domain vs adaptive_base": {
+        "paired_n": 35,
+        "accuracy_delta": -0.0286,
+        "ci_95": [
+          -0.0857,
+          0.0
+        ],
+        "mcnemar_p": 1.0
+      },
+      "confidence vs adaptive_base": {
+        "paired_n": 35,
+        "accuracy_delta": 0.0,
+        "ci_95": [
+          0.0,
+          0.0
+        ],
+        "mcnemar_p": 1.0
+      },
+      "complementarity vs adaptive_base": {
+        "paired_n": 35,
+        "accuracy_delta": 0.0,
+        "ci_95": [
+          0.0,
+          0.0
+        ],
+        "mcnemar_p": 1.0
+      },
+      "adaptive vs adaptive_base": {
+        "paired_n": 35,
+        "accuracy_delta": -0.0286,
+        "ci_95": [
+          -0.0857,
+          0.0
+        ],
+        "mcnemar_p": 1.0
+      },
+      "adaptive vs single": {
+        "paired_n": 35,
+        "accuracy_delta": 0.0857,
+        "ci_95": [
+          0.0,
+          0.2
+        ],
+        "mcnemar_p": 0.25
+      },
+      "adaptive vs majority": {
+        "paired_n": 35,
+        "accuracy_delta": -0.0286,
+        "ci_95": [
+          -0.0857,
+          0.0
+        ],
+        "mcnemar_p": 1.0
+      },
+      "adaptive vs weighted": {
+        "paired_n": 35,
+        "accuracy_delta": -0.0286,
+        "ci_95": [
+          -0.0857,
+          0.0
+        ],
+        "mcnemar_p": 1.0
+      },
+      "adaptive vs dynamic": {
+        "paired_n": 35,
+        "accuracy_delta": -0.0286,
+        "ci_95": [
+          -0.0857,
+          0.0
+        ],
+        "mcnemar_p": 1.0
+      },
+      "adaptive vs domain": {
+        "paired_n": 35,
+        "accuracy_delta": 0.0,
+        "ci_95": [
+          0.0,
+          0.0
+        ],
+        "mcnemar_p": 1.0
+      },
+      "majority vs single": {
+        "paired_n": 35,
+        "accuracy_delta": 0.1143,
+        "ci_95": [
+          0.0286,
+          0.2286
+        ],
+        "mcnemar_p": 0.125
+      },
+      "weighted vs single": {
+        "paired_n": 35,
+        "accuracy_delta": 0.1143,
+        "ci_95": [
+          0.0286,
+          0.2286
+        ],
+        "mcnemar_p": 0.125
+      },
+      "dynamic vs single": {
+        "paired_n": 35,
+        "accuracy_delta": 0.1143,
+        "ci_95": [
+          0.0286,
+          0.2286
+        ],
+        "mcnemar_p": 0.125
+      },
+      "adaptive_base vs single": {
+        "paired_n": 35,
+        "accuracy_delta": 0.1143,
+        "ci_95": [
+          0.0286,
+          0.2286
+        ],
+        "mcnemar_p": 0.125
+      },
+      "domain vs single": {
+        "paired_n": 35,
+        "accuracy_delta": 0.0857,
+        "ci_95": [
+          0.0,
+          0.2
+        ],
+        "mcnemar_p": 0.25
+      },
+      "confidence vs single": {
+        "paired_n": 35,
+        "accuracy_delta": 0.1143,
+        "ci_95": [
+          0.0286,
+          0.2286
+        ],
+        "mcnemar_p": 0.125
+      },
+      "complementarity vs single": {
+        "paired_n": 35,
+        "accuracy_delta": 0.1143,
+        "ci_95": [
+          0.0286,
+          0.2286
+        ],
+        "mcnemar_p": 0.125
+      }
+    },
+    "evidence_levels": {
+      "externally_reconciled": 0
+    }
+  }
+}

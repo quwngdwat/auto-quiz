@@ -1,0 +1,27 @@
+{
+  "lock_version": 2,
+  "history": [
+    {
+      "dataset_version": "2.0.0",
+      "test_fingerprint": "95226ad304e2c95295e3cfbdd12f7c76a10cca6636724a1a0db95126a1dd1467",
+      "test_count": 41,
+      "locked_utc": "2026-12-05T01:09:34Z",
+      "reason": "initial lock of the v2 test split (author-asserted labels, none independently verified)",
+      "previous_fingerprint": null
+    }
+  ],
+  "note": "A hash detects a change; it does not stop one. Whoever can edit the repository can edit the test set and this file together, which is why every re-lock names a new dataset version, a reason and the previous fingerprint here.",
+  "dataset_version": "2.0.0",
+  "test_fingerprint": "95226ad304e2c95295e3cfbdd12f7c76a10cca6636724a1a0db95126a1dd1467",
+  "parts": {
+    "train_fingerprint": "3303ef72cc888d777d981923badfcc6d4206773f62bc3b51cccd4f1122abcf4a",
+    "validation_fingerprint": "c3ad8387ac4dee3f6ccb8d3ea3a2852ab69646b3be7b5f587cc6153d09a16602",
+    "metadata_fingerprint": "e4145e442837b64187cafe573a192c5ab17f8a05f4226b7212defcccc0476abb"
+  },
+  "migration": {
+    "from": 1,
+    "to": 2,
+    "utc": "2026-12-05T17:56:53Z",
+    "note": "train, validation and metadata fingerprints did not exist before this migration; they start from the dataset as it was then"
+  }
+}

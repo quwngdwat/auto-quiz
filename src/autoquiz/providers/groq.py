@@ -1,7 +1,7 @@
 from typing import Any
 
 from autoquiz.core.config import QWEN_EFFORT
-from autoquiz.providers.base import ChatProvider, GenerateRequest
+from autoquiz.providers.base import ChatProvider, GenerateRequest, clean_id, header_request_id
 
 
 class GroqProvider(ChatProvider):
@@ -27,3 +27,19 @@ class GroqProvider(ChatProvider):
         body.pop("reasoning_effort", None)
         body.pop("reasoning_format", None)
         return True
+
+    def usage_object(self, data: dict[str, Any]) -> Any:
+        return data.get("usage") or (data.get("x_groq") or {}).get("usage")  # chunks of a stream carry it under x_groq
+
+    def extract_usage(self, data: dict[str, Any]) -> tuple[int | None, int | None]:
+        usage = self.usage_object(data)
+        if not isinstance(usage, dict):
+            return None, None
+        inp, out = usage.get("prompt_tokens"), usage.get("completion_tokens")
+        return (inp if isinstance(inp, int) else None, out if isinstance(out, int) else None)
+
+    def extract_request_id(self, data: dict[str, Any], headers: Any) -> tuple[str | None, str | None]:
+        """Groq documents `x_groq.id` in the body (non-streaming). No request-id header is documented; one is used only if present."""
+        x = data.get("x_groq")
+        rid = clean_id(x.get("id")) if isinstance(x, dict) else None
+        return (rid, "body:x_groq.id") if rid else header_request_id(headers)

@@ -1,5 +1,15 @@
 # Auto-Quiz Benchmark V2 Audit Report
 
+> **Status update 2026-12-03.** Sections 1-4 below describe the repository *before* Benchmark V2 was built (the 2026-12-01 baseline) and are kept as history. Current state:
+>
+> - Dataset `v2` version 2.0.0: **211 questions** = 181 text (train 109 / validation 37 / test 35) + 30 rendered image questions (train 18 / validation 6 / test 6). Test split used for scoring: 35 text questions (34 multiple choice, 1 open), **all English**; the 6 Vietnamese questions are in train/validation. 35 questions give a wide confidence interval: differences of a few points between strategies are not statistically meaningful.
+> - Provenance (`benchmarks/dataset.py: provenance_level`): 181 `author_curated` (no record of an independent reviewer), 30 `automatically_generated` (answers come from the image generator). `metadata.verified: true` on every row is a claim, not evidence. Nothing is "independently reviewed" or "human verified" in a documented way. The dataset was **not** grown to 500: no verified material exists and labels were not invented.
+> - Leakage (`python -m benchmarks.leakage benchmarks/datasets/v2`): 0 near-duplicate pairs (char-trigram Jaccard >= 0.85), 0 duplicate images, 0 cross-split pairs. Manifest checks: SHA-256 of both JSONL files and (new) of all image files.
+> - Reports now also break accuracy down by language and question type, and record the provenance counts in `benchmark_metadata.json`. Mock runs are labelled `execution_mode: mock` and their accuracy says nothing about real models. **No real (live) benchmark has been run for this document.**
+> - Simulated-provider orchestration profile: `python -m benchmarks.perf_profile` (not a model-speed or accuracy measurement).
+> - Test suite at this date: 416 passed, 0 failed, 0 skipped (it was 223 in section 1).
+> - **2026-12-04 (V5):** adaptive strategies, bootstrap interval per strategy, paired comparisons and a fix for in-sample validation weights in `dynamic` (see `UPGRADE_V5_BASELINE.md`, `UPGRADE_V5_REPORT.md`). The dataset is unchanged.
+
 **Date:** 2026-12-01  
 **Target Repository:** `quwngdwat/auto-quiz` (`auto-solve` v2.0.0)
 

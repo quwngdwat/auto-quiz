@@ -1,4 +1,5 @@
 """Unit tests for autoquiz.engine.evaluation (calibration, metrics, McNemar, markdown report)."""
+
 from collections import Counter
 from pathlib import Path
 
@@ -41,15 +42,16 @@ def synthetic_rows():
     """Made-up replies used to test the arithmetic only. They are not benchmark results."""
     ds = load_dataset(V2_DIR)
     items = [
-        ev.Item(q.id, q.split, q.correct_choice_number() or 1)
-        for q in ds.questions if q.split in ("validation", "test") and q.is_multiple_choice
+        ev.Item(q.id, q.split, q.correct_choice_number() or 1) for q in ds.questions if q.split in ("validation", "test") and q.is_multiple_choice
     ]
     responses: dict[str, dict[str, ev.Response]] = {}
     for i, item in enumerate(items):
         wrong = item.answer % 4 + 1
         for model, bad_every in (("t/a", 5), ("t/b", 4), ("t/c", 3)):
             responses.setdefault(model, {})[item.qid] = ev.Response(
-                wrong if i % bad_every == 0 else item.answer, 1.0, 0.001 if model == "t/a" else 0.0,
+                wrong if i % bad_every == 0 else item.answer,
+                1.0,
+                0.001 if model == "t/a" else 0.0,
             )
     return items, responses
 
@@ -57,8 +59,7 @@ def synthetic_rows():
 def test_report_compares_all_methods():
     items, responses = synthetic_rows()
     text = ev.to_markdown(ev.compare(items, responses))
-    for name in ("single: t/a", "majority voting", "weighted voting", "weighted + calibration",
-                 "weighted + abstention"):
+    for name in ("single: t/a", "majority voting", "weighted voting", "weighted + calibration", "weighted + abstention"):
         assert name in text
 
 

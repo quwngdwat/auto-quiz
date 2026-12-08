@@ -1,0 +1,208 @@
+{
+  "manifest_version": 1,
+  "evidence_class": "mock",
+  "notice": "MOCK / NOT REAL PROVIDER EVIDENCE",
+  "experiment_id": "sample-mock-001",
+  "timestamp_utc": "2026-12-06T14:35:42Z",
+  "git_commit": null,
+  "source_revision": "unknown: not a git checkout",
+  "software_version": "2.0.0",
+  "evaluator_version": "1.0.0",
+  "python_version": "3.13.18",
+  "dependency_versions": {
+    "requests": "2.34.2",
+    "pillow": "13.0.0.post1",
+    "mss": null,
+    "keyring": null,
+    "keyboard": null,
+    "pytesseract": "0.3.13"
+  },
+  "seed": 42,
+  "dataset": {
+    "path": "benchmarks/datasets/v2",
+    "version": "2.0.0",
+    "split_counts": {
+      "train": 109,
+      "validation": 37,
+      "test": 35,
+      "image_total": 30
+    },
+    "verification_breakdown": {
+      "author_asserted": 211
+    },
+    "unverified_excluded": 0,
+    "split_hashes": {
+      "splits:train": "a845cd982a102f5a852900b2fd2b38e769a5519249d322c447ef2658c41d1691",
+      "splits:validation": "dc17458b20d8714391b6fbfaffc9920f89912dc098d8d352af0aacf5d5dc4fc6",
+      "splits:test": "c6a7583fea7b2fc4daf4f02ccf9fcd3af0be76c5ec44c972089b716d4688bbae",
+      "image_splits:train": "73fee8a43ac0e43f5e9b510e1afaa140077f2a88a050cd97e3fbc9411b5fca78",
+      "image_splits:validation": "b61007f3d4cb480847c1021c7ec6cd9721d60736f7bf4e82ca4dc8e016ca3fef",
+      "image_splits:test": "c74bfcbf5664f8fa8c7672f22274d25b43e30bcd594a11eb07621391dbdd9618"
+    },
+    "split_manifest_sha256": "41e2a174df2ba39f7bf3d4fe75ccf51c65393979d649e2ee4fbee3fbb111e43e"
+  },
+  "dataset_hash": "c66b04faad632387938dfb3b813d243d9982d38e20ceb6af5696be274cabf965",
+  "test_lock": {
+    "test_fingerprint": "95226ad304e2c95295e3cfbdd12f7c76a10cca6636724a1a0db95126a1dd1467",
+    "fitted_state_unchanged_by_scoring": true,
+    "lock_file": "test_lock.json",
+    "lock_file_sha256": "f0a3c6f12f9ea5240bbeddeb958a592e6f82b004739653bc2f26800905bde703",
+    "matches_lock": true,
+    "history": [
+      {
+        "dataset_version": "2.0.0",
+        "test_fingerprint": "95226ad304e2c95295e3cfbdd12f7c76a10cca6636724a1a0db95126a1dd1467",
+        "locked_utc": "2026-12-05T01:09:34Z",
+        "reason": "initial lock of the v2 test split (author-asserted labels, none independently verified)"
+      }
+    ],
+    "note": "A hash detects a change to the test set; it does not prevent one. Review changes to test_lock.json like any other code change."
+  },
+  "configuration": {
+    "strategies": [
+      "single",
+      "majority",
+      "weighted",
+      "dynamic",
+      "adaptive_base",
+      "domain",
+      "confidence",
+      "complementarity",
+      "adaptive"
+    ],
+    "seed": 42,
+    "domain_source": "classifier",
+    "config_fingerprint": "c4ed460bbb28f10ef1903deec4c6a185872b9a595decb88eb3c9c968b92bf013",
+    "config_snapshot": {
+      "schema_version": 1,
+      "execution_mode": "mock",
+      "dataset": {
+        "version": "2.0.0",
+        "checksum": "c66b04faad632387938dfb3b813d243d9982d38e20ceb6af5696be274cabf965",
+        "split_manifest_sha256": "41e2a174df2ba39f7bf3d4fe75ccf51c65393979d649e2ee4fbee3fbb111e43e",
+        "test_fingerprint": "95226ad304e2c95295e3cfbdd12f7c76a10cca6636724a1a0db95126a1dd1467"
+      },
+      "seed": 42,
+      "strategies": [
+        "single",
+        "majority",
+        "weighted",
+        "dynamic",
+        "adaptive_base",
+        "domain",
+        "confidence",
+        "complementarity",
+        "adaptive"
+      ],
+      "domain_source": "classifier",
+      "include_image": false,
+      "share_responses": true,
+      "targets": [
+        "gemini/gemini-3.1-flash-lite",
+        "gemini/gemini-3.5-flash-lite",
+        "groq/openai/gpt-oss-120b",
+        "groq/openai/gpt-oss-20b",
+        "groq/qwen/qwen3.8-27b"
+      ],
+      "providers_with_key": {
+        "cohere": true,
+        "gemini": true,
+        "groq": true,
+        "ollama": true,
+        "openrouter": true
+      },
+      "prompt_version": "23218d7d496b9fc34237ff7c87f515d2111b17d04548bd215690037ebc96a991",
+      "evaluation": {
+        "bootstrap_resamples": 1000,
+        "interval": 0.95,
+        "calibration": "validation split only",
+        "scored_split": "test"
+      },
+      "retry": {
+        "strategy_calls_per_model_call": 2,
+        "rate_limit_wait_cap_s": 5.0,
+        "transient_statuses": [
+          500,
+          502,
+          503,
+          504
+        ],
+        "groq": {
+          "max_retries": 2,
+          "backoff_base_s": 0.5,
+          "parameter_fallback_after_400": true
+        },
+        "gemini": {
+          "max_retries": 2,
+          "backoff_base_s": 0.5,
+          "parameter_fallback_after_400": true
+        },
+        "openrouter": {
+          "max_retries": 2,
+          "backoff_base_s": 0.5,
+          "parameter_fallback_after_400": false
+        },
+        "cohere": {
+          "max_retries": 2,
+          "backoff_base_s": 0.5,
+          "parameter_fallback_after_400": false
+        },
+        "ollama": {
+          "max_retries": 0,
+          "backoff_base_s": 0.5,
+          "parameter_fallback_after_400": false
+        }
+      },
+      "timeout": {
+        "executor_min_timeout_s": 0.0,
+        "groq": 15.0,
+        "gemini": 15.0,
+        "openrouter": 15.0,
+        "cohere": 25.0,
+        "ollama": 30.0
+      },
+      "concurrency": {
+        "max_concurrent_requests": 8,
+        "models_in_parallel_per_question": true
+      },
+      "cache": {
+        "shared_responses_in_memory": true,
+        "full_pipeline_ttl_cache": false,
+        "full_pipeline_ocr": false
+      },
+      "pricing": {
+        "version": "1.0.0",
+        "sha256": "2549e3ee25d24ac0d9e062ef5368de11cdce3df79253e5d2dd2012779b5394de"
+      }
+    },
+    "shared_responses": true,
+    "include_image": false,
+    "execution_mode": "mock",
+    "pricing_version": "1.0.0"
+  },
+  "configuration_hash": "26ae6ab4a399a0540e8a9d4c460e5c17654a617989936728386dd91b2915a2b8",
+  "prompt_hash": "e1670ff397567d1d9288d72c12878d8b5d9504a927afa2a332f44b14e03702d6",
+  "predictions_hash": "c5ab7d16c7fa86bceefe6b4c426aaad9d9e3318651616f0b29e99309f01df3fa",
+  "providers": [
+    "cohere",
+    "gemini",
+    "groq",
+    "ollama",
+    "openrouter"
+  ],
+  "models": [
+    "gemini/gemini-3.5-flash-lite",
+    "gemini/gemini-3.1-flash-lite",
+    "groq/qwen/qwen3.8-27b",
+    "groq/openai/gpt-oss-20b",
+    "groq/openai/gpt-oss-120b"
+  ],
+  "files": {
+    "benchmark_results.json": "c22b23722a0906981e3dfa466db244ef8b2075dd3da53aa273aae423bd288e45",
+    "benchmark_metadata.json": "a6bba7617c5f0c17f58cd6164e9133d8b070983ee92324c5ad8460890f0da9ab",
+    "benchmark_summary.md": "d628d649d0d532e30d704e2c39ef154a22dc763a7a086fdc20298bc4d5edba06",
+    "benchmark_comparison.csv": "d74e7aaf6eadb9e919f5ecd65dfa8391681f24325a03821c7847c0cf9387fdef",
+    "provider_request_evidence.csv": "79476b0abe38e43330f328b04da8a7b85aa4c0e921cd85b12b4e94f9922f6b28",
+    "provider_attempt_ledger.jsonl": "30348b20a24cc1b45e69b6411a4d7076ac06813f7e1a0265ced76e6315d7ed5b"
+  }
+}

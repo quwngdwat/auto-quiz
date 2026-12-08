@@ -81,67 +81,113 @@ def run_image_benchmark(
         t0 = time.monotonic()
         rec_txt = invoke_model(executor, text_target[0], text_target[1], q, pricing or {})
         lbl_txt, ok_txt = normalize_prediction(q, rec_txt.raw_answer)
-        rows.append(ImageStageResult(
-            mode="text_only", question_id=q.id, expected_transcript=exp_tx,
-            actual_transcript=exp_tx, transcription_exact=True,
-            char_error_rate=0.0, token_error_rate=0.0, option_extraction_ok=True,
-            predicted_label=lbl_txt, ground_truth=q.correct_answer, correct=ok_txt,
-            latency_s=round(time.monotonic() - t0, 4), error=rec_txt.error,
-        ))
+        rows.append(
+            ImageStageResult(
+                mode="text_only",
+                question_id=q.id,
+                expected_transcript=exp_tx,
+                actual_transcript=exp_tx,
+                transcription_exact=True,
+                char_error_rate=0.0,
+                token_error_rate=0.0,
+                option_extraction_ok=True,
+                predicted_label=lbl_txt,
+                ground_truth=q.correct_answer,
+                correct=ok_txt,
+                latency_s=round(time.monotonic() - t0, 4),
+                error=rec_txt.error,
+            )
+        )
 
         # 2. transcription
         t0 = time.monotonic()
         err_tx = ""
         try:
-            reading = transcribe(keys or {p: "k" for p, _, _ in v_targets}, v_targets, data_url, {},
-                                 check=True, llm=llm_for_tx)
+            reading = transcribe(keys or {p: "k" for p, _, _ in v_targets}, v_targets, data_url, {}, check=True, llm=llm_for_tx)
             actual_tx = reading.text if reading else (ocr_fallback(img) if HAS_OCR else None)
         except Exception as e:
             actual_tx = None
             err_tx = str(e)[:200]
         parsed_opts = parse_options(actual_tx or "") if actual_tx else {}
         opts_ok = (not exp_opts) or (list(parsed_opts) == list(exp_opts))
-        rows.append(ImageStageResult(
-            mode="transcription", question_id=q.id, expected_transcript=exp_tx,
-            actual_transcript=actual_tx,
-            transcription_exact=bool(actual_tx and readings_agree(exp_tx, actual_tx)),
-            char_error_rate=char_error_rate(exp_tx, actual_tx),
-            token_error_rate=token_error_rate(exp_tx, actual_tx),
-            option_extraction_ok=opts_ok,
-            predicted_label=None, ground_truth=q.correct_answer, correct=False,
-            latency_s=round(time.monotonic() - t0, 4), error=err_tx,
-        ))
+        rows.append(
+            ImageStageResult(
+                mode="transcription",
+                question_id=q.id,
+                expected_transcript=exp_tx,
+                actual_transcript=actual_tx,
+                transcription_exact=bool(actual_tx and readings_agree(exp_tx, actual_tx)),
+                char_error_rate=char_error_rate(exp_tx, actual_tx),
+                token_error_rate=token_error_rate(exp_tx, actual_tx),
+                option_extraction_ok=opts_ok,
+                predicted_label=None,
+                ground_truth=q.correct_answer,
+                correct=False,
+                latency_s=round(time.monotonic() - t0, 4),
+                error=err_tx,
+            )
+        )
 
         # 3. image_direct
         t0 = time.monotonic()
         prov, mod, _ = v_targets[0]
         try:
-            res = executor(prov, mod, [{"role": "user", "content": [
-                {"type": "text", "text": VISION_PROMPT},
-                {"type": "image_url", "image_url": {"url": data_url}},
-            ]}], False, 0.0)
+            res = executor(
+                prov,
+                mod,
+                [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": VISION_PROMPT},
+                            {"type": "image_url", "image_url": {"url": data_url}},
+                        ],
+                    }
+                ],
+                False,
+                0.0,
+            )
             lbl_img, ok_img = normalize_prediction(q, res.text)
             err_img = "" if lbl_img else f"unparsed: {res.text}"
         except Exception as e:
             lbl_img, ok_img, err_img = None, False, str(e)[:200]
-        rows.append(ImageStageResult(
-            mode="image_direct", question_id=q.id, expected_transcript=exp_tx,
-            actual_transcript=None, transcription_exact=False,
-            char_error_rate=None, token_error_rate=None, option_extraction_ok=False,
-            predicted_label=lbl_img, ground_truth=q.correct_answer, correct=ok_img,
-            latency_s=round(time.monotonic() - t0, 4), error=err_img,
-        ))
+        rows.append(
+            ImageStageResult(
+                mode="image_direct",
+                question_id=q.id,
+                expected_transcript=exp_tx,
+                actual_transcript=None,
+                transcription_exact=False,
+                char_error_rate=None,
+                token_error_rate=None,
+                option_extraction_ok=False,
+                predicted_label=lbl_img,
+                ground_truth=q.correct_answer,
+                correct=ok_img,
+                latency_s=round(time.monotonic() - t0, 4),
+                error=err_img,
+            )
+        )
 
         # 4. full_pipeline
         full_ev = full_strat.evaluate_question(q, executor)
-        rows.append(ImageStageResult(
-            mode="full_pipeline", question_id=q.id, expected_transcript=exp_tx,
-            actual_transcript=None, transcription_exact=False,
-            char_error_rate=None, token_error_rate=None, option_extraction_ok=bool(full_ev.answered),
-            predicted_label=full_ev.predicted_label, ground_truth=q.correct_answer, correct=full_ev.correct,
-            latency_s=full_ev.latency_s,
-            error="; ".join(full_ev.stage_failures.values()) if full_ev.stage_failures else "",
-        ))
+        rows.append(
+            ImageStageResult(
+                mode="full_pipeline",
+                question_id=q.id,
+                expected_transcript=exp_tx,
+                actual_transcript=None,
+                transcription_exact=False,
+                char_error_rate=None,
+                token_error_rate=None,
+                option_extraction_ok=bool(full_ev.answered),
+                predicted_label=full_ev.predicted_label,
+                ground_truth=q.correct_answer,
+                correct=full_ev.correct,
+                latency_s=full_ev.latency_s,
+                error="; ".join(full_ev.stage_failures.values()) if full_ev.stage_failures else "",
+            )
+        )
 
     summary: dict[str, dict[str, Any]] = {}
     for mode in ("text_only", "transcription", "image_direct", "full_pipeline"):

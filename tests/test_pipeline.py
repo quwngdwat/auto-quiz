@@ -1,7 +1,7 @@
 import threading
 
 import pytest
-from helpers import KEYS, aq, make_app, outputs
+from helpers import KEYS, aq, make_app, outputs, settle
 
 
 @pytest.fixture
@@ -34,6 +34,7 @@ def test_no_consent_means_no_request(llm):
 def test_cache_is_separate_per_allowed_provider_set(llm):
     app = make_app(allowed=["gemini", "groq"])
     app.solve_once()
+    settle()  # the slower provider of the first solve may still be running
     llm.clear()
     app.opts["allowed"] = ["gemini"]
     app.solve_once()
@@ -116,14 +117,26 @@ def test_tie_vote_warns_and_is_not_cached(llm):
     winner, note, top, agree, _kbm, _doubtful, tied, conf = app._decide_winner(
         [("groq/openai/gpt-oss-20b", "1) a"), ("openrouter/openrouter/free", "2) b")],
         {"groq/openai/gpt-oss-20b": "1) a", "openrouter/openrouter/free": "2) b"},
-        reading, {**KEYS, "groq": ""}, set(), [], [], None, None,
+        reading,
+        {**KEYS, "groq": ""},
+        set(),
+        [],
+        [],
+        None,
+        None,
     )
     assert tied is True and "⚠ tie vote" in note and winner in ("1) a", "2) b") and conf <= 50
     # Also verify non-tie path from _decide_winner works independently (without close-vote verify)
     winner2, note2, top2, agree2, *_rest, tied2, conf2 = app._decide_winner(
         [("gemini/gemini-3.5-flash-lite", "1) a"), ("gemini/gemini-3.1-flash-lite", "1) a"), ("groq/qwen/qwen3.8-27b", "2) b")],
         {"gemini/gemini-3.5-flash-lite": "1) a", "gemini/gemini-3.1-flash-lite": "1) a", "groq/qwen/qwen3.8-27b": "2) b"},
-        reading, KEYS, set(), [], [], None, None,
+        reading,
+        KEYS,
+        set(),
+        [],
+        [],
+        None,
+        None,
     )
     assert tied2 is False and top2 == "1" and winner2 == "1) a" and agree2 == 2 and f"Confidence: {conf2}%" in note2
 
@@ -166,13 +179,20 @@ def test_verify_overrides_stale_early_top(monkeypatch):
     reading = aq.Reading("Q?\n1) Osaka\n2) Kyoto\n3) Tokyo", True)
     # 1) leads by 0.1 (< 1.2), so #verify runs and votes 2) Kyoto -> 2) must win, NOT early_top "1"!
     monkeypatch.setattr(
-        aq, "call_llm",
+        aq,
+        "call_llm",
         lambda p, k, m, msgs, raw=False, min_timeout=0, **_: (f"{p}/{m}", "2) Kyoto", 0.01),
     )
     winner, _note, top, _agree, *_rest, _tied, _conf = app._decide_winner(
         [("gemini/gemini-3.5-flash-lite", "1) Osaka"), ("gemini/gemini-3.1-flash-lite", "2) Kyoto")],
         {"gemini/gemini-3.5-flash-lite": "1) Osaka", "gemini/gemini-3.1-flash-lite": "2) Kyoto"},
-        reading, KEYS, set(), [], [], None, "1",
+        reading,
+        KEYS,
+        set(),
+        [],
+        [],
+        None,
+        "1",
     )
     assert top == "2" and winner == "2) Kyoto"
 
@@ -200,7 +220,13 @@ def test_verify_never_lets_an_already_voted_model_vote_twice(monkeypatch):
             "gemini/gemini-3.1-flash-lite": "2) Kyoto",
             "groq/openai/gpt-oss-120b": "3) Tokyo",
         },
-        reading, KEYS, set(), [], [], None, None,
+        reading,
+        KEYS,
+        set(),
+        [],
+        [],
+        None,
+        None,
     )
     assert aq.STRONG not in verify_calls
     # And if ALL enabled models already voted, no verify runs at all and 2) Kyoto wins (2.7 > 1.6)
@@ -220,7 +246,13 @@ def test_verify_never_lets_an_already_voted_model_vote_twice(monkeypatch):
             "groq/openai/gpt-oss-20b": "1) Osaka",
             "groq/qwen/qwen3.8-27b": "1) Osaka",
         },
-        reading, KEYS, set(), [], [], None, None,
+        reading,
+        KEYS,
+        set(),
+        [],
+        [],
+        None,
+        None,
     )
     assert verify_calls == [] and top2 == "2" and winner2 == "2) Kyoto"
 
@@ -264,7 +296,11 @@ def test_fast_mode_uses_jpeg_5s_timeout_and_async_solve(monkeypatch, tmp_path):
     def inspect_call(provider, key, model, messages, raw=False, min_timeout=0, max_timeout=None, max_retries=None, **_):
         if not raw:
             content = messages[0]["content"]
-            img_url = next((x["image_url"]["url"] for x in content if isinstance(x, dict) and x.get("type") == "image_url"), None) if isinstance(content, list) else None
+            img_url = (
+                next((x["image_url"]["url"] for x in content if isinstance(x, dict) and x.get("type") == "image_url"), None)
+                if isinstance(content, list)
+                else None
+            )
             seen.append((provider, max_timeout, max_retries, img_url))
         return f"{provider}/{model}", "1) a", 0.01
 
@@ -292,13 +328,19 @@ def test_phash_cache_hits_beyond_ttl_and_invalidates_on_wrong(llm):
     fc2 = Image.open(img_dir / "fc_002_branching.png").convert("RGB")
 
     cur_img = [fc1]
+    texts = {
+        id(fc1): "Which value does the loop print at the end? A. 10 B. 20 C. 30 D. 40",
+        id(fc1_cursor): "Which value does the loop print at the end? A. 10 B. 20 C. 30 D. 40",
+        id(fc2): "Which value does the branch print at the end? A. 1 B. 2 C. 3 D. 4",
+    }
     app = make_app()
+    app.has_ocr, app.ocr_reader = True, lambda im: texts[id(im)]  # pHash hits need an OCR proof of the same text
     app.capture = lambda _r: cur_img[0]
     app.solve_once()
     calls_after_first = len(llm)
     assert calls_after_first > 0
 
-    # Simulate 10-minute TTLCache expiry + subtle cursor redraw -> pHash cache (>98%) still returns immediately
+    # Simulate 10-minute TTLCache expiry + subtle cursor redraw -> pHash candidate, same OCR text -> verified hit
     app.cache.clear()
     cur_img[0] = fc1_cursor
     app.solve_once()

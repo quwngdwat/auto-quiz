@@ -12,9 +12,16 @@ def classification_metrics(evals: list[QuestionEvaluation]) -> dict[str, Any]:
     total = len(evals)
     if total == 0:
         return {
-            "total": 0, "answered": 0, "correct": 0, "coverage": 0.0,
-            "accuracy_all": 0.0, "accuracy_answered": 0.0,
-            "precision": 0.0, "recall": 0.0, "macro_f1": 0.0, "micro_f1": 0.0,
+            "total": 0,
+            "answered": 0,
+            "correct": 0,
+            "coverage": 0.0,
+            "accuracy_all": 0.0,
+            "accuracy_answered": 0.0,
+            "precision": 0.0,
+            "recall": 0.0,
+            "macro_f1": 0.0,
+            "micro_f1": 0.0,
         }
 
     answered = sum(1 for e in evals if e.answered)
@@ -32,12 +39,16 @@ def classification_metrics(evals: list[QuestionEvaluation]) -> dict[str, Any]:
         rec = tp / (tp + fn) if (tp + fn) else 0.0
         f1 = (2 * prec * rec / (prec + rec)) if (prec + rec) else 0.0
         return {
-            "total": total, "answered": answered, "correct": correct,
+            "total": total,
+            "answered": answered,
+            "correct": correct,
             "coverage": round(answered / total, 4),
             "accuracy_all": round(correct / total, 4),
             "accuracy_answered": round(correct / answered, 4) if answered else 0.0,
-            "precision": round(prec, 4), "recall": round(rec, 4),
-            "macro_f1": round(f1, 4), "micro_f1": round(f1, 4),
+            "precision": round(prec, 4),
+            "recall": round(rec, 4),
+            "macro_f1": round(f1, 4),
+            "micro_f1": round(f1, 4),
         }
 
     ps, rs, fs = [], [], []
@@ -125,10 +136,7 @@ def calibration_metrics(
             cal_ece = round(ece(cal_confs, oks), 4)
             cal_source = f"histogram_binning_fitted_on_validation (n={len(scored_val)})"
 
-    bins = [
-        {"bin": b, "mean_conf": round(mc, 4), "accuracy": round(acc, 4), "count": cnt}
-        for b, mc, acc, cnt in reliability(confs, oks)
-    ]
+    bins = [{"bin": b, "mean_conf": round(mc, 4), "accuracy": round(acc, 4), "count": cnt} for b, mc, acc, cnt in reliability(confs, oks)]
     return {
         "count": len(scored_test),
         "brier": round(brier(confs, oks), 4),
@@ -206,3 +214,30 @@ def bootstrap_accuracy_diff(
         "ci_95": [round(lo, 4), round(hi, 4)],
         "mcnemar_p": round(mcnemar_p(t_ok, b_ok), 4),
     }
+
+
+def bootstrap_accuracy_ci(evals: list[QuestionEvaluation], seed: int = 42, n_boot: int = 1000) -> list[float] | None:
+    """Percentile bootstrap 95% CI of accuracy over questions (failed answers count as wrong). None when there is nothing to resample."""
+    ok = [e.correct for e in evals]
+    n = len(ok)
+    if n == 0:
+        return None
+    rng = random.Random(seed)  # nosec B311 - deterministic statistical bootstrap
+    accs = sorted(sum(ok[rng.randrange(n)] for _ in range(n)) / n for _ in range(n_boot))
+    return [round(accs[int(0.025 * n_boot)], 4), round(accs[min(n_boot - 1, int(0.975 * n_boot))], 4)]
+
+
+def paired_report(base: list[QuestionEvaluation], target: list[QuestionEvaluation], seed: int = 42) -> dict[str, Any]:
+    """Overall paired comparison plus the accuracy difference per category (n per category is small: read with care)."""
+    if sorted(e.question_id for e in base) != sorted(e.question_id for e in target):
+        return {}
+    out = bootstrap_accuracy_diff(base, target, seed=seed)
+    b = {e.question_id: e for e in base}
+    per: dict[str, dict[str, Any]] = {}
+    for e in target:
+        row = per.setdefault(e.category, {"n": 0, "base_correct": 0, "target_correct": 0})
+        row["n"] += 1
+        row["base_correct"] += b[e.question_id].correct
+        row["target_correct"] += e.correct
+    out["by_category"] = {c: {**r, "delta": round((r["target_correct"] - r["base_correct"]) / r["n"], 4)} for c, r in sorted(per.items())}
+    return out

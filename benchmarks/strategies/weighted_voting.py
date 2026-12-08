@@ -31,6 +31,9 @@ class WeightedVotingStrategy(BenchmarkStrategy):
         self.dyn_multipliers = dict(dyn_multipliers) if dyn_multipliers is not None else {}
         self.weight_snapshot: dict[str, float] = {}
 
+    def learned_state(self) -> dict[str, Any]:
+        return {"dyn_multipliers": self.dyn_multipliers}
+
     def _run_with_frozen_weights(self, fn):
         prev = dict(voting.DYN_MULT)
         voting.DYN_MULT.clear()
@@ -74,14 +77,26 @@ class WeightedVotingStrategy(BenchmarkStrategy):
 
             if not valid_pairs:
                 return QuestionEvaluation(
-                    strategy=self.name, question_id=question.id, category=question.category,
-                    difficulty=question.difficulty, split=question.split,
-                    predicted_raw=None, predicted_label=None, ground_truth=question.correct_answer,
-                    correct=False, answered=False, confidence=None,
-                    latency_s=wall_s, requests_count=len(records),
-                    timeout_count=to_cnt, error_count=err_cnt,
-                    input_tokens=in_tok, output_tokens=out_tok, cost_usd=cost,
-                    unknown_cost_requests=unk_cost, model_responses=tuple(records),
+                    strategy=self.name,
+                    question_id=question.id,
+                    category=question.category,
+                    difficulty=question.difficulty,
+                    split=question.split,
+                    predicted_raw=None,
+                    predicted_label=None,
+                    ground_truth=question.correct_answer,
+                    correct=False,
+                    answered=False,
+                    confidence=None,
+                    latency_s=wall_s,
+                    requests_count=len(records),
+                    timeout_count=to_cnt,
+                    error_count=err_cnt,
+                    input_tokens=in_tok,
+                    output_tokens=out_tok,
+                    cost_usd=cost,
+                    unknown_cost_requests=unk_cost,
+                    model_responses=tuple(records),
                     stage_failures=stage_failures or {"voting": "no valid votes"},
                     metadata={"weights": dict(self.weight_snapshot)},
                 )
@@ -102,14 +117,26 @@ class WeightedVotingStrategy(BenchmarkStrategy):
             conf_pct = voting.confidence_score(score, keyed, top, tied=tied)
             label, ok = normalize_prediction(question, winner_raw)
             return QuestionEvaluation(
-                strategy=self.name, question_id=question.id, category=question.category,
-                difficulty=question.difficulty, split=question.split,
-                predicted_raw=winner_raw, predicted_label=label, ground_truth=question.correct_answer,
-                correct=ok, answered=label is not None, confidence=round(conf_pct / 100.0, 4),
-                latency_s=wall_s, requests_count=len(records),
-                timeout_count=to_cnt, error_count=err_cnt,
-                input_tokens=in_tok, output_tokens=out_tok, cost_usd=cost,
-                unknown_cost_requests=unk_cost, model_responses=tuple(records),
+                strategy=self.name,
+                question_id=question.id,
+                category=question.category,
+                difficulty=question.difficulty,
+                split=question.split,
+                predicted_raw=winner_raw,
+                predicted_label=label,
+                ground_truth=question.correct_answer,
+                correct=ok,
+                answered=label is not None,
+                confidence=round(conf_pct / 100.0, 4),
+                latency_s=wall_s,
+                requests_count=len(records),
+                timeout_count=to_cnt,
+                error_count=err_cnt,
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                cost_usd=cost,
+                unknown_cost_requests=unk_cost,
+                model_responses=tuple(records),
                 stage_failures=stage_failures,
                 metadata={"tied": tied, "scores": dict(score), "weights": dict(self.weight_snapshot)},
             )

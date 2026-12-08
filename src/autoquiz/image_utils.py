@@ -1,4 +1,5 @@
 """In-memory image encoding for Fast mode. Nothing here ever touches the disk."""
+
 import base64
 import io
 

@@ -1,4 +1,5 @@
 """Read-only windows: model statistics and local request metrics."""
+
 import tkinter as tk
 
 from autoquiz.engine.stats import stats_text

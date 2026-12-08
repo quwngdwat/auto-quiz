@@ -1,4 +1,5 @@
 """API keys live in the OS credential store (Windows Credential Manager through `keyring`)."""
+
 import os
 from typing import Any
 

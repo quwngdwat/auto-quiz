@@ -3,6 +3,7 @@ so the picture shows what a real quiz screen shows: the diagram, the question an
 
     python -m benchmarks.generate_benchmark_images
 """
+
 import json
 import textwrap
 from dataclasses import dataclass

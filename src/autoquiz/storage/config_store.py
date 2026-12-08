@@ -19,10 +19,7 @@ def load_cfg(path: str | None = None) -> dict[str, Any]:
         roi = data["roi"]
         if isinstance(roi, (list, tuple)) and len(roi) == 4:
             data["region"] = list(roi)
-        elif isinstance(roi, dict) and (
-            {"left", "top", "width", "height"} <= roi.keys()
-            or {"x1", "y1", "x2", "y2"} <= roi.keys()
-        ):
+        elif isinstance(roi, dict) and ({"left", "top", "width", "height"} <= roi.keys() or {"x1", "y1", "x2", "y2"} <= roi.keys()):
             data["region"] = roi
     return data
 

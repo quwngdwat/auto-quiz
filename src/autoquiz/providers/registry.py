@@ -1,4 +1,5 @@
 """Adding a provider = one AIProvider subclass + one register() call."""
+
 import asyncio
 
 from autoquiz.core.config import PROVIDERS
@@ -21,8 +22,11 @@ def get(provider_id: str) -> AIProvider:
 
 
 for _id, _cls in (
-    ("groq", GroqProvider), ("gemini", GeminiProvider), ("openrouter", OpenRouterProvider),
-    ("ollama", OllamaProvider), ("cohere", CohereProvider),
+    ("groq", GroqProvider),
+    ("gemini", GeminiProvider),
+    ("openrouter", OpenRouterProvider),
+    ("ollama", OllamaProvider),
+    ("cohere", CohereProvider),
 ):
     register(_id, _cls(_id, PROVIDERS[_id]["url"]))
 
@@ -39,15 +43,16 @@ def call_llm(
     max_timeout=None,
     max_retries=None,
     json_reply=False,
+    on_delta=None,
 ):
     """-> (name, answer or raw text, seconds)"""
     result = get(provider).generate(
-        GenerateRequest(model, messages, key, raw, min_timeout, cancelled, observer, max_timeout, max_retries, json_reply)
+        GenerateRequest(model, messages, key, raw, min_timeout, cancelled, observer, max_timeout, max_retries, json_reply, on_delta)
     )
     return result.name, result.text, result.seconds
 
 
 async def acall_llm(provider, key, model, messages, **kwargs):
     """call_llm without blocking the event loop. Cancelling the task stops the wait at once; pass `cancelled=`
-    so retries and backoff stop too (the request already on the wire still finishes in its thread)."""
+    so retries, backoff and streams stop too (a non-streaming request already on the wire still finishes in its thread)."""
     return await asyncio.to_thread(call_llm, provider, key, model, messages, **kwargs)

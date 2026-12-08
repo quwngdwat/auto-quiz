@@ -3,11 +3,11 @@
   "seed": 42,
   "text_file": "questions.jsonl",
   "image_file": "image_questions.jsonl",
-  "sha256": "8dd0e13a251c55c73d1a74bd5c45eb1cefbbe03b8f639652639ee0d1104b1677",
+  "sha256": "c66b04faad632387938dfb3b813d243d9982d38e20ceb6af5696be274cabf965",
   "text_count": 181,
   "image_count": 30,
   "total_count": 211,
-  "target_note": "211 verified questions (181 text + 30 rendered image); scaled schema supports >=500 without fabricating unverified labels.",
+  "target_note": "211 questions (181 text + 30 rendered image). Every label is author-asserted: none is independently verified (see ground_truth.jsonl and docs/DATASET_CARD.md). The schema holds more rows, but no unreviewed label was added to reach a target size.",
   "splits": {
     "train": 109,
     "validation": 37,
@@ -17,5 +17,12 @@
     "train": 18,
     "validation": 6,
     "test": 6
-  }
+  },
+  "images_sha256": "c6fd066e0fcc91bbe4c2c2b90fb1fd7b254ce74675c37268d9839d760198124d",
+  "provenance_note": "metadata.verified is a claim, not evidence: see benchmarks/dataset.py provenance_level(); no record of independent review exists for the author-curated rows.",
+  "ground_truth_file": "ground_truth.jsonl",
+  "verification_summary": {
+    "author_asserted": 211
+  },
+  "split_manifest_file": "split_manifest.json"
 }

@@ -5,33 +5,34 @@ UI_SCALE = 0.85
 # ============================
 # COLOR PALETTE - Cyberpunk Dark
 # ============================
-BG = "#0d0f1a"            # dark blue-black background
+BG = "#0d0f1a"  # dark blue-black background
 
-CARD = "#141829"          # card background
+CARD = "#141829"  # card background
 
-CARD2 = "#0f1222"         # darker card
+CARD2 = "#0f1222"  # darker card
 
-BORDER = "#2a3050"        # navy border
+BORDER = "#2a3050"  # navy border
 
-ORANGE = "#00e5ff"        # neon cyan accent
+ORANGE = "#00e5ff"  # neon cyan accent
 
-TEXT = "#e0e6f0"          # bluish white text
+TEXT = "#e0e6f0"  # bluish white text
 
-MUTED = "#6b7a99"         # secondary text
+MUTED = "#6b7a99"  # secondary text
 
-GREEN = "#39ff14"         # neon green
+GREEN = "#39ff14"  # neon green
 
-BRICK = "#6c2bd9"         # purple main button
+BRICK = "#6c2bd9"  # purple main button
 
-BRICK_HI = "#8b3ff5"      # light purple hover
+BRICK_HI = "#8b3ff5"  # light purple hover
 
-BRICK_RUN = "#4a1a9e"     # button while running
+BRICK_RUN = "#4a1a9e"  # button while running
 
 CREDIT = "by quwngdwat"
 
 SPIN = "◐◓◑◒"
 
 FONTS = {"serif": "Segoe UI", "mono": "Cascadia Code"}
+
 
 def pick_fonts(root):
     have = set(tkfont.families(root))

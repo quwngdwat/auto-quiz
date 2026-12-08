@@ -1,12 +1,16 @@
 import hashlib
+import json
 import random
+import threading
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+from dataclasses import asdict, replace
 from typing import Any
 
 from autoquiz.core.config import ALL_TARGETS
 from autoquiz.core.exceptions import RateLimited
+from autoquiz.engine.adaptive import extract_confidence
 from autoquiz.engine.normalization import answer_key, parse_answer, valid_answer, vote_key
 from autoquiz.engine.prompts import TEXT_PROMPT_HEAD
 from autoquiz.providers import registry
@@ -18,18 +22,47 @@ from benchmarks.schemas.result import ModelResponseRecord, QuestionEvaluation
 # Type for calling a single model: (provider, model, messages, raw, min_timeout) -> GenerateResult
 ProviderExecutor = Callable[[str, str, list[dict[str, Any]], bool, float], GenerateResult]
 
-DEFAULT_BENCHMARK_TARGETS: list[tuple[str, str, str]] = [
-    (p, m, k) for p, m, k in ALL_TARGETS if p in ("groq", "gemini")
-]
+DEFAULT_BENCHMARK_TARGETS: list[tuple[str, str, str]] = [(p, m, k) for p, m, k in ALL_TARGETS if p in ("groq", "gemini")]
 
 
-def make_live_executor(keys: dict[str, str], timeout_s: float = 0.0) -> ProviderExecutor:
+def make_live_executor(
+    keys: dict[str, str],
+    timeout_s: float = 0.0,
+    cancelled: Callable[[], bool] | None = None,
+    before_send: Callable[[], None] | None = None,
+) -> ProviderExecutor:
+    """`cancelled` is polled by every provider call: once it returns True no further request is sent and a retry wait ends at once.
+    `before_send` runs before every real HTTP request, retries included (the request budget hooks in here)."""
+
     def _exec(provider: str, model: str, messages: list[dict[str, Any]], raw: bool, min_timeout: float) -> GenerateResult:
         key = keys.get(provider, "")
         if not key and provider != "ollama":
             raise RuntimeError(f"Missing API key for provider '{provider}'")
-        req = GenerateRequest(model=model, messages=messages, key=key, raw=raw, min_timeout=max(timeout_s, min_timeout))
+        req = GenerateRequest(
+            model=model, messages=messages, key=key, raw=raw, min_timeout=max(timeout_s, min_timeout), cancelled=cancelled, before_send=before_send
+        )
         return registry.get(provider).generate(req)
+
+    return _exec
+
+
+def make_cached_executor(executor: ProviderExecutor) -> ProviderExecutor:
+    """Share one answer per (model, prompt) across strategies, so they are compared on identical model output.
+    Results keep their original latency and token counts. Exceptions are not cached: a retry may succeed.
+    The first caller gets the real result; every later one gets a copy marked cache_hit, which is NOT a new request."""
+    cache: dict[str, GenerateResult] = {}
+    lock = threading.Lock()
+
+    def _exec(provider: str, model: str, messages: list[dict[str, Any]], raw: bool, min_timeout: float) -> GenerateResult:
+        key = hashlib.sha256(json.dumps([provider, model, messages, raw], sort_keys=True, default=str).encode()).hexdigest()
+        with lock:
+            hit = cache.get(key)
+        if hit is not None:
+            return replace(hit, cache_hit=True)
+        res = executor(provider, model, messages, raw, min_timeout)
+        with lock:
+            cache[key] = res
+        return res
 
     return _exec
 
@@ -57,15 +90,13 @@ def make_mock_executor(
     def _exec(provider: str, model: str, messages: list[dict[str, Any]], raw: bool, min_timeout: float) -> GenerateResult:
         name = f"{provider}/{model}"
         content = messages[0]["content"]
-        text_part = content if isinstance(content, str) else "\n".join(
-            x.get("text", "") for x in content if isinstance(x, dict) and x.get("type") == "text"
+        text_part = (
+            content if isinstance(content, str) else "\n".join(x.get("text", "") for x in content if isinstance(x, dict) and x.get("type") == "text")
         )
         img_urls = (
-            [
-                (x.get("image_url") or {}).get("url", "")
-                for x in content if isinstance(x, dict) and x.get("type") == "image_url"
-            ]
-            if isinstance(content, list) else []
+            [(x.get("image_url") or {}).get("url", "") for x in content if isinstance(x, dict) and x.get("type") == "image_url"]
+            if isinstance(content, list)
+            else []
         )
         matched_q = next((img_lookup[u] for u in img_urls if u in img_lookup), None)
         if matched_q is None:
@@ -125,6 +156,33 @@ def normalize_prediction(q: Question, raw_answer: str | None) -> tuple[str | Non
     return parsed, answer_key(parsed) == answer_key(q.correct_answer)
 
 
+def provenance(res: GenerateResult) -> dict[str, Any]:
+    """The traceability fields of a provider result, as ModelResponseRecord keyword arguments."""
+    return {
+        "request_id": res.request_id,
+        "request_id_source": res.request_id_source,
+        "response_id": res.response_id,
+        "local_correlation_id": res.local_correlation_id,
+        "provider_model_version": res.provider_model_version,
+        "provider_usage": res.provider_usage,
+        "provider_cost_usd": res.provider_cost_usd,
+        "response_timestamp": res.response_timestamp,
+        "http_status": res.http_status,
+        "attempts": tuple(asdict(a) for a in res.attempts),
+        "raw_response": res.raw_text,
+        "cache_hit": res.cache_hit,
+    }
+
+
+def _attempts_of(exc: BaseException) -> list[dict[str, Any]]:
+    return [asdict(a) for a in getattr(exc, "attempts", ())]
+
+
+def _renumbered(attempts: list[dict[str, Any]]) -> tuple[dict[str, Any], ...]:
+    """One logical call that needed two provider calls still has attempts 1..n."""
+    return tuple({**a, "attempt": i} for i, a in enumerate(attempts, 1))
+
+
 def invoke_model(
     executor: ProviderExecutor,
     provider: str,
@@ -139,6 +197,8 @@ def invoke_model(
     Short rate limits (<= rate_limit_wait_cap) wait and retry once; longer ones propagate RateLimited."""
     name = f"{provider}/{model}"
     prompt = build_prompt_for_question(question)
+    prompt_hash = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+    earlier: list[dict[str, Any]] = []  # attempts of a call that hit a short rate limit before the retry
     for attempt in range(2):
         t0 = time.monotonic()
         try:
@@ -146,31 +206,61 @@ def invoke_model(
             elapsed = time.monotonic() - t0
             lat = res.seconds if res.seconds > 0 else elapsed
             parsed = parse_answer(res.text) or res.text.strip()
+            trace = {**provenance(res), "prompt_hash": prompt_hash}
+            if earlier and not res.cache_hit:
+                trace["attempts"] = _renumbered(earlier + list(trace["attempts"]))
             if not valid_answer(parsed):
                 return ModelResponseRecord(
-                    model=name, provider=provider, raw_answer=res.text, normalized_key=None,
-                    latency_s=lat, input_tokens=res.input_tokens, output_tokens=res.output_tokens,
+                    model=name,
+                    provider=provider,
+                    raw_answer=res.text,
+                    normalized_key=None,
+                    latency_s=lat,
+                    input_tokens=res.input_tokens,
+                    output_tokens=res.output_tokens,
                     cost_usd=compute_request_cost(name, res.input_tokens, res.output_tokens, pricing),
-                    error="invalid/refusal output", weight=weight,
+                    error="invalid/refusal output",
+                    weight=weight,
+                    **trace,
                 )
             norm_k = vote_key(parsed, question.ordered_options()) if question.is_multiple_choice else answer_key(parsed)
             return ModelResponseRecord(
-                model=name, provider=provider, raw_answer=parsed, normalized_key=norm_k,
-                latency_s=lat, input_tokens=res.input_tokens, output_tokens=res.output_tokens,
+                model=name,
+                provider=provider,
+                raw_answer=parsed,
+                normalized_key=norm_k,
+                latency_s=lat,
+                input_tokens=res.input_tokens,
+                output_tokens=res.output_tokens,
                 cost_usd=compute_request_cost(name, res.input_tokens, res.output_tokens, pricing),
                 weight=weight,
+                confidence=extract_confidence(res.text),
+                **trace,
             )
         except RateLimited as e:
+            earlier += _attempts_of(e)
             if attempt == 0 and 0 < e.wait <= rate_limit_wait_cap:
                 time.sleep(e.wait)
                 continue
+            e.attempts = _renumbered(earlier)  # type: ignore[attr-defined]
             raise
         except Exception as e:
             msg = str(e)
             is_to = "timed out" in msg.lower() or "timeout" in msg.lower()
+            tried = _renumbered(earlier + _attempts_of(e))
             return ModelResponseRecord(
-                model=name, provider=provider, raw_answer=None, normalized_key=None,
-                latency_s=time.monotonic() - t0, timed_out=is_to, error=msg[:200], weight=weight,
+                model=name,
+                provider=provider,
+                raw_answer=None,
+                normalized_key=None,
+                latency_s=time.monotonic() - t0,
+                timed_out=is_to,
+                error=msg[:200],
+                weight=weight,
+                attempts=tried,
+                http_status=tried[-1]["status"] if tried else None,
+                prompt_hash=prompt_hash,
+                local_correlation_id=getattr(e, "local_correlation_id", None),
             )
     raise RuntimeError(f"{name}: exhausted retry attempts")
 
@@ -190,6 +280,11 @@ class BenchmarkStrategy(ABC):
 
     def prepare(self, train: list[Question], validation: list[Question], executor: ProviderExecutor) -> dict[str, Any]:
         """Optional fit/calibration hook executed strictly on train/validation (never test)."""
+        return {}
+
+    def learned_state(self) -> dict[str, Any]:
+        """Plain data describing everything this strategy fitted in prepare(). The runner fingerprints it before the validation pass and
+        after the validation and test passes; a strategy that keeps learning while it scores is rejected. Default: nothing is fitted."""
         return {}
 
     @abstractmethod

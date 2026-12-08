@@ -16,9 +16,7 @@ READING_RULES = (
 )
 
 VISION_PROMPT = (
-    "There is a question on the screen. "
-    + READING_RULES + NOTATION_RULES +
-    "If there is a data table: check every row carefully before choosing. "
+    "There is a question on the screen. " + READING_RULES + NOTATION_RULES + "If there is a data table: check every row carefully before choosing. "
     "If there is a flowchart or algorithm diagram: perform a dry-run execution trace step by step along every arrow "
     "(Start/End nodes, processing boxes, and True/False or Yes/No branches/loops) before choosing. "
     "Reply with EXACTLY ONE LINE and nothing else.\n"
@@ -57,8 +55,8 @@ TRANSCRIBE_PROMPT = (
     "Keep every math symbol (σ, Π, ⋈, ∧, ≥, ∫, Σ, √, ∞, ≤, ≠, ∈, ⊂, ∀, ∃, α, β, γ, δ, ε, θ, λ, μ, π, ρ, φ, ω...), "
     "keep all LaTeX formulas (\\frac, \\sqrt, ^, _, \\cdot...), "
     "keep codes, source code and subscripts. "
-    + NOTATION_RULES +
-    "If the question depends on a picture, diagram or chart: put [FIGURE] on its own line and describe it. "
+    + NOTATION_RULES
+    + "If the question depends on a picture, diagram or chart: put [FIGURE] on its own line and describe it. "
     "If there is code or SQL: copy it verbatim and keep line breaks. "
     "Only transcribe. Do not solve or comment."
 )

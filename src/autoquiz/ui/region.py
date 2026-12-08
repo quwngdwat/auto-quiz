@@ -2,18 +2,21 @@ import tkinter as tk
 
 from PIL import ImageTk
 
-from autoquiz.capture.screen import grab_screen
+from autoquiz.capture.screen import grab_screen, monitor_at, monitor_info
 from autoquiz.ui.theme import BG, BORDER, TEXT
 
 
 def open_selector(app, then):
     win = None
     try:
-        shot = grab_screen()
-        sw, sh = app.root.winfo_screenwidth(), app.root.winfo_screenheight()
+        # select on the monitor the app window is on (Tk and mss share physical pixels when DPI-aware)
+        idx = monitor_at(app.root.winfo_rootx(), app.root.winfo_rooty())
+        mon = monitor_info(idx)
+        shot = grab_screen(idx)
+        sw, sh = mon["width"], mon["height"]
         win = tk.Toplevel(app.root)
         win.overrideredirect(True)
-        win.geometry(f"{sw}x{sh}+0+0")
+        win.geometry(f"{sw}x{sh}+{mon['left']}+{mon['top']}")
         win.attributes("-topmost", True)
         cv = tk.Canvas(win, width=sw, height=sh, highlightthickness=0, cursor="crosshair")
         cv.pack()
@@ -21,8 +24,7 @@ def open_selector(app, then):
         win.bg_img = ImageTk.PhotoImage(display_shot, master=win)
         cv.create_image(0, 0, image=win.bg_img, anchor="nw")
         cv.create_rectangle(sw // 2 - 260, 12, sw // 2 + 260, 48, fill=BG, outline=BORDER)
-        cv.create_text(sw // 2, 30, text="Drag to select a region  ·  Esc / right-click: cancel",
-                       fill=TEXT, font=app._font(13, bold=True))
+        cv.create_text(sw // 2, 30, text="Drag to select a region  ·  Esc / right-click: cancel", fill=TEXT, font=app._font(13, bold=True))
     except Exception as e:
         app.log(f"Could not open the region selector: {e}")
         app._close_selector(win, None, None)
@@ -48,7 +50,7 @@ def open_selector(app, then):
         if x2 - x1 < 20 or y2 - y1 < 20:
             cv.delete("sel")
             return
-        app._close_selector(win, [x1 / sw, y1 / sh, x2 / sw, y2 / sh], then)
+        app._close_selector(win, {"box": [x1 / sw, y1 / sh, x2 / sw, y2 / sh], "monitor": idx}, then)
 
     def cancel(_e=None):
         app._close_selector(win, None, None)

@@ -59,6 +59,7 @@ def test_dotenv_fast_timeout_and_dpi_region_helpers(monkeypatch, tmp_path):
     monkeypatch.setenv("AUTOQUIZ_FAST_TIMEOUT", "not-a-float")
     assert fast_timeout() == 5.0
     import os
+
     assert os.environ["OS_WIN"] == "from_os"
     assert get_dpi_scale((1280, 720), (1920, 1080)) == (1.5, 1.5)
     mon = {"left": 0, "top": 0, "width": 1920, "height": 1080}
@@ -194,7 +195,8 @@ def test_metrics(tmp_path):
     assert again.data["p/m"]["seconds"] == 2.0
     rep = again.report({"p/m": 0.5})
     assert "0.5000" in rep and "cache hit rate 50%" in rep
-    assert set(json.loads(open(path).read())["p/m"]) == {"ok", "seconds", "retry", "cache_hit"}
+    saved = json.loads(open(path).read())
+    assert saved["schema_version"] == 2 and set(saved["models"]["p/m"]) == {"ok", "seconds", "retry", "cache_hit"}
     again.clear()
     again.clear()
     assert Metrics(path).data == {}
@@ -221,16 +223,92 @@ def test_perceptual_hash_cache_matches_over_98_percent_without_ttl():
     assert phash_similarity(h_base, compute_phash(with_cursor)) > 0.98
     assert phash_similarity(h_base, compute_phash(other)) < 0.98
 
+    from autoquiz.storage.cache import semantic_fingerprint, thumbnail
+
+    def proof(img, text="Which value is printed at the end? A. 10 B. 20"):
+        return semantic_fingerprint(text), thumbnail(img)
+
+    scope = ("Auto", "v1", ("gemini",))
     pcache = PerceptualCache(similarity_threshold=0.98, max_entries=2)
-    eid = pcache.put(("Auto", "v1", ("gemini",)), h_base, {"answer": "C"})
-    assert pcache.get(("Auto", "v1", ("groq",)), compute_phash(recompressed)) is None
-    assert pcache.get(("Auto", "v1", ("gemini",)), compute_phash(other)) is None
-    hit = pcache.get(("Auto", "v1", ("gemini",)), compute_phash(with_cursor))
+    eid = pcache.put(scope, h_base, {"answer": "C"}, proof(base))
+    assert pcache.get(("Auto", "v1", ("groq",)), compute_phash(recompressed), lambda: proof(recompressed)) is None
+    assert pcache.get(scope, compute_phash(other), lambda: proof(other)) is None
+    hit = pcache.get(scope, compute_phash(with_cursor), lambda: proof(with_cursor))
     assert hit is not None and hit[0] == eid and hit[1] == {"answer": "C"} and hit[2] > 0.98
 
-    pcache.put(("Auto", "v1", ("gemini",)), compute_phash(other), {"answer": "A"})
-    pcache.put(("Auto", "v1", ("gemini",)), h_base ^ 0xFF, {"answer": "D"})
+    pcache.put(scope, compute_phash(other), {"answer": "A"}, proof(other, "Which branch is taken here? A. yes B. no"))
+    pcache.put(scope, h_base ^ 0xFF, {"answer": "D"}, proof(base, "A third, different question text? A. 1 B. 2"))
     assert len(pcache) == 2
     pcache.invalidate(eid)
     pcache.clear()
     assert len(pcache) == 0
+
+
+def test_region_monitor_selection_and_presets_format():
+    from autoquiz.capture.screen import monitor_index_at, normalize_region_rect, pick_monitor, split_region
+
+    mons = [
+        {"left": 0, "top": 0, "width": 4480, "height": 1440},  # virtual desktop
+        {"left": 0, "top": 0, "width": 1920, "height": 1080},
+        {"left": 1920, "top": 0, "width": 2560, "height": 1440},
+    ]
+    box, idx = split_region({"box": [0.5, 0.5, 1.0, 1.0], "monitor": 2})
+    assert idx == 2
+    # same fractions land on the right pixels whatever the monitor's resolution/DPI
+    assert normalize_region_rect(box, pick_monitor(mons, idx)) == {"left": 3200, "top": 720, "width": 1280, "height": 720}
+    assert normalize_region_rect(box, pick_monitor(mons, 1)) == {"left": 960, "top": 540, "width": 960, "height": 540}
+    assert split_region([0.1, 0.1, 0.5, 0.5]) == ([0.1, 0.1, 0.5, 0.5], 1)  # legacy configs keep working
+    assert pick_monitor(mons, 5) is mons[1] and pick_monitor(mons, 0) is mons[1]  # unplugged monitor -> primary
+    assert monitor_index_at(mons, 2000, 10) == 2 and monitor_index_at(mons, 10, 10) == 1
+    assert monitor_index_at(mons, 9999, 9999) == 1
+
+
+def test_grab_uses_monitor_of_saved_region(monkeypatch):
+    from autoquiz.capture import screen
+
+    mons = [
+        {"left": 0, "top": 0, "width": 3000, "height": 1000},
+        {"left": 0, "top": 0, "width": 1000, "height": 1000},
+        {"left": 1000, "top": 0, "width": 2000, "height": 1000},
+    ]
+    grabbed = []
+
+    class Shot:
+        size = (10, 10)
+        bgra = bytes(400)
+
+    class Sct:
+        monitors = mons
+
+        def grab(self, rect):
+            grabbed.append(dict(rect))
+            return Shot()
+
+    monkeypatch.setattr(screen, "_get_sct", lambda: (Sct(), None))
+    screen.grab({"box": [0.0, 0.0, 0.5, 0.5], "monitor": 2})
+    screen.grab_screen(2)
+    screen.grab([0.0, 0.0, 0.5, 0.5])
+    assert grabbed == [
+        {"left": 1000, "top": 0, "width": 1000, "height": 500},
+        mons[2],
+        {"left": 0, "top": 0, "width": 500, "height": 500},
+    ]
+
+
+def test_ollama_models_falls_back_to_openai_models_endpoint(monkeypatch):
+    from autoquiz.providers import ollama_models
+
+    class Reply:
+        def __init__(self, data):
+            self.data = data
+
+        def json(self):
+            return self.data
+
+    def fake_get(url, timeout=1.0):
+        if url.endswith("/api/tags"):
+            return Reply({"error": "not found"})  # llama-server / vLLM have no /api/tags
+        return Reply({"data": [{"id": "qwen2.5-coder-1.5b"}, {"id": "llama-3.2-3b"}]})
+
+    monkeypatch.setattr(ollama_models.requests, "get", fake_get)
+    assert ollama_models.ollama_models() == ["qwen2.5-coder-1.5b", "llama-3.2-3b"]

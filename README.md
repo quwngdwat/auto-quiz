@@ -160,6 +160,19 @@ Add keys via **Settings -> API KEYS -> Save keys** (stored in Windows Credential
 2. Keep Ollama running on `http://127.0.0.1:11434`. Auto Solve queries `/api/tags`, prioritizes vision models automatically, and keeps the model warm in RAM (`keep_alive: 30m`).
 3. To pin a specific model, set `"ollama_model": "<model-name>"` in `quiz_config.json`.
 
+> **Remote Ollama:** an `OLLAMA_HOST` that is not this computer (LAN, VPN, internet, any DNS name other than `localhost`) is asked about once per address before the screen is sent to it. See `docs/SECURITY.md`. Allowed addresses can be revoked in Settings > Privacy.
+
+### Local GPU/NPU engine: llama.cpp or vLLM *(Optional)*
+
+`llama-server` (llama.cpp) and vLLM expose an OpenAI-compatible API, so Auto Solve reuses the Ollama path: point `OLLAMA_HOST` at them and models are discovered through `/v1/models`.
+
+```bash
+llama-server -m Qwen2.5-Coder-1.5B-Instruct-Q4_K_M.gguf --port 8080 -ngl 99   # or: vllm serve meta-llama/Llama-3.2-3B-Instruct --port 8000
+set OLLAMA_HOST=http://127.0.0.1:8080
+```
+
+Use text models only for the text fast path (they cannot read images). Latency depends on your hardware; 100-200 ms was not measured here.
+
 ### Hotkeys & `quiz_config.json`
 
 - **Default hotkey:** `F9`
@@ -175,7 +188,9 @@ Add keys via **Settings -> API KEYS -> Save keys** (stored in Windows Credential
 | `history_enabled`, `history_days` | History on/off and retention (`0` = forever) |
 | `hotkey` | Global capture/stop hotkey (default `"f9"`) |
 | `capture_mode` | `"Full screen"` or `"Custom region"` |
-| `region` | Saved `[x1, y1, x2, y2]` as `0..1` fractions of the primary screen |
+| `region` | Active region: `{"box": [x1, y1, x2, y2], "monitor": N}` as `0..1` fractions of monitor N (a plain `[x1, y1, x2, y2]` means the primary monitor) |
+| `region_presets` | Named regions (`"Region 1"`, ...) created each time you select a region; pick or delete them in **Capture area** |
+| `question_bank` | `true` = offline question bank on (default off) |
 | `ollama_model` | Optional pinned Ollama model (e.g. `"llava:latest"`) |
 | `ui_log_open` | Persisted collapse state for the Log panel |
 
@@ -220,12 +235,17 @@ Run the reproducible **Benchmark V2** evaluation (`single`, `majority`, `weighte
 # Offline deterministic mock run (no API keys required; validates pipeline & metrics only)
 python -m benchmarks.runner --dataset benchmarks/datasets/v2 --strategy all --seed 42 --mock --include-image
 
-# Live provider benchmark (explicit opt-in; requires provider keys in environment)
+# Live provider benchmark (explicit opt-in; requires provider keys in environment). It shows the plan
+# (dataset hash, models, expected calls, retries, cost, output folder) and sends nothing until you type "yes".
 python -m benchmarks.runner --dataset benchmarks/datasets/v2 --strategy weighted --seed 42 --live
+python -m benchmarks.runner --dataset benchmarks/datasets/v2 --strategy weighted --seed 42 --live --plan-only   # show the plan only
 ```
 
-- **Dataset (`benchmarks/datasets/v2`):** 211 verified questions (181 text across `mathematics`, `programming`, `database`, `networking`, `general_knowledge` + 30 rendered PNG `image_based` questions) with SHA-256 manifest verification and stratified 60/20/20 `train`/`validation`/`test` splits.
+Check an experiment folder, the splits, the labels and the test-set lock without any API key: `python -m evaluation.verify_experiment --experiment experiments/sample_mock_experiment`, `python -m benchmarks.splits check`, `python -m benchmarks.ground_truth check`, `python -m benchmarks.testlock check`. The `Verify experiment artifacts` workflow runs the same checks with no secret and no provider call.
+
+- **Dataset (`benchmarks/datasets/v2`):** 211 questions (labels are author-asserted, none independently verified: see `docs/DATASET_CARD.md`) (181 text across `mathematics`, `programming`, `database`, `networking`, `general_knowledge` + 30 rendered PNG `image_based` questions) with SHA-256 manifest verification and stratified 60/20/20 `train`/`validation`/`test` splits.
 - **Metrics & Reports:** Outputs `benchmark_results.json`, `benchmark_summary.md`, `benchmark_comparison.csv`, and `benchmark_metadata.json` covering classification, validation-calibrated Brier/ECE, monotonic latency percentiles, unknown-safe token costs, McNemar p-values, and 95% bootstrap CIs.
+- **Adaptive ensemble (research):** `--strategy research` adds five adaptive-weighting variants (global only, +domain, +confidence, +complementarity, full) next to the baselines, scored on identical model answers, with bootstrap intervals and paired McNemar tests. It is a hypothesis under test, not a proven improvement: see `docs/ADAPTIVE_ENSEMBLE_DESIGN.md`.
 - **Note:** Mock simulation numbers must never be treated as real model accuracy; no live provider benchmark results are published yet.
 
 ### Flowchart benchmark and latency tests
@@ -241,7 +261,7 @@ The 5 questions (`benchmarks/datasets/flowchart_benchmark.json`) cover iteration
 
 ## Documentation
 
-[Architecture](docs/ARCHITECTURE.md) • [Benchmark V2](docs/BENCHMARK_V2.md) • [Methodology](docs/BENCHMARK_METHODOLOGY.md) • [V2 Audit](docs/BENCHMARK_V2_AUDIT.md) • [Threat model](docs/THREAT_MODEL.md) • [Changelog](CHANGELOG.md)
+[Architecture](docs/ARCHITECTURE.md) • [Adaptive ensemble](docs/ADAPTIVE_ENSEMBLE_DESIGN.md) • [Benchmark V2](docs/BENCHMARK_V2.md) • [Methodology](docs/BENCHMARK_METHODOLOGY.md) • [V2 Audit](docs/BENCHMARK_V2_AUDIT.md) • [V5 report](docs/UPGRADE_V5_REPORT.md) • [Threat model](docs/THREAT_MODEL.md) • [Changelog](CHANGELOG.md)
 
 ---
 
@@ -249,6 +269,8 @@ The 5 questions (`benchmarks/datasets/flowchart_benchmark.json`) cover iteration
 
 - API keys: system credential store (`keyring`). Without one they are saved as plain text and the app warns.
 - `quiz_config.json`, `quiz_history.jsonl`, `quiz_metrics.json` are stored in `%APPDATA%\AutoSolve` (never committed to Git). Legacy files in the current directory are migrated once on startup. History is not encrypted.
+- Offline question bank (opt-in, Settings): the text of questions whose answer you mark correct is stored in `question_bank.sqlite` next to the config, so the same question is answered from disk without an API call. It is deleted by "Delete all". Matching is lexical (character trigrams, same numbers and negations), not neural embeddings.
+- Answer cache: an identical screenshot reuses the answer (10 min). A merely *similar* screenshot reuses it only when OCR reads exactly the same question and options and nothing else on screen changed; without Tesseract, with unreadable text or with figure/diagram questions it always asks the AI again. `AUTOQUIZ_PHASH_TTL` (seconds, default 3600) sets how long such answers live. See `docs/ARCHITECTURE.md`.
 - Screenshots are not written to disk. Only providers you allowed receive them.
 - For offline use, untick every cloud provider and use a local Ollama model.
 
@@ -256,7 +278,8 @@ The 5 questions (`benchmarks/datasets/flowchart_benchmark.json`) cover iteration
 <summary><strong>Limitations & Troubleshooting</strong></summary>
 
 - **The AI reads the question wrong:** Use **Custom region** around just the question and choices (Gemini and Groq give each image a fixed token budget, so a tight region means sharper text), zoom the page in, and compare *What the AI read* in the log with your screen.
-- **Primary monitor only:** Full-screen capture targets `monitors[1]`. Move your quiz window to your primary display.
+- **Multi-monitor:** Full-screen capture uses the primary monitor. **Select** opens on the monitor your Auto Solve window is on, and the region remembers that monitor (fractions, so a different resolution or DPI scale still lands on the same area). If that monitor is unplugged, the primary one is used.
+- **Streaming:** In Fastest mode with *Auto (race all)* the overlay shows the answer as the first provider streams it (`B …`), then the final answer replaces it.
 - **Hotkey ignored in elevated apps:** Run your terminal / `py run.py` as Administrator if the target app runs elevated.
 - **Text-only models skipped:** They require a working vision model or **Tesseract-OCR** installed in a supported path.
 - **Audio cues:** Uses Windows `winsound` (silently disabled on non-Windows OS).

@@ -1,4 +1,5 @@
 """Latency and behaviour of the hybrid pipeline. Plain pytest + asyncio.run, so no pytest-asyncio plugin is needed."""
+
 import asyncio
 import shutil
 import time
@@ -26,17 +27,20 @@ def ms_since(t: float) -> float:
 def fast_triage(img):
     async def run():
         return TriageResult(True, MCQ_TEXT, 5.0)
+
     return run()
 
 
 def vision_triage(img):
     async def run():
         return TriageResult(False, "", 5.0, "no choices")
+
     return run()
 
 
 def scripted(replies: dict, log: dict | None = None):
     """Async fake provider: replies[name] = (delay seconds, text | Exception). Records cancellations in `log`."""
+
     async def call(prov, key, model, messages, **kw):
         name = f"{prov}/{model}"
         delay, reply = replies.get(name, (10, GOOD))
@@ -52,6 +56,7 @@ def scripted(replies: dict, log: dict | None = None):
         if isinstance(reply, Exception):
             raise reply
         return name, reply, delay
+
     return call
 
 
@@ -81,19 +86,22 @@ def test_ocr_triage_without_tesseract(monkeypatch):
     assert not res.is_fast_path and res.reason == "ocr unavailable"
 
 
-@pytest.mark.parametrize("text,ok", [
-    (MCQ_TEXT, True),
-    ("Pick one?\n1) red\n2) blue", True),
-    ("Capital of France is Paris\nA. Berlin\nB. Paris", True),  # no "?", but >= 15 characters
-    ("Q?\nA. only one choice", False),
-    # real Tesseract output for the flowchart benchmark images: the word "flowchart" was lost, the diagram labels leaked in
-    ("Question\nWhat value does the\nA.21\nNo B.10\nC.15\nYes D.5", False),
-    ("Question\nWhat value does the\nA3\nB.2\nYes\nNo\nC.4\nD.5?", False),
-    ("Which output does the flowchart give?\nA. 1\nB. 2", False),  # a text-only model cannot see the figure
-    ("Pick one?\nA.4\nB.6", True),  # Tesseract often drops the space after the label
-    ("hi A. x B. y", False),  # shorter than 15 characters and no question mark
-    ("Plain paragraph with no options at all?", False),
-])
+@pytest.mark.parametrize(
+    "text,ok",
+    [
+        (MCQ_TEXT, True),
+        ("Pick one?\n1) red\n2) blue", True),
+        ("Capital of France is Paris\nA. Berlin\nB. Paris", True),  # no "?", but >= 15 characters
+        ("Q?\nA. only one choice", False),
+        # real Tesseract output for the flowchart benchmark images: the word "flowchart" was lost, the diagram labels leaked in
+        ("Question\nWhat value does the\nA.21\nNo B.10\nC.15\nYes D.5", False),
+        ("Question\nWhat value does the\nA3\nB.2\nYes\nNo\nC.4\nD.5?", False),
+        ("Which output does the flowchart give?\nA. 1\nB. 2", False),  # a text-only model cannot see the figure
+        ("Pick one?\nA.4\nB.6", True),  # Tesseract often drops the space after the label
+        ("hi A. x B. y", False),  # shorter than 15 characters and no question mark
+        ("Plain paragraph with no options at all?", False),
+    ],
+)
 def test_fast_path_criteria(text, ok):
     assert (classify_text(text) == "") is ok
 
@@ -140,9 +148,14 @@ def test_fast_path_e2e_latency():
     """Text question: OCR triage + text LLM answers well inside 800 ms (mocked network)."""
     log: dict = {}
     t = time.perf_counter()
-    res = run_sync(execute_hybrid_pipeline(
-        IMG, KEYS, call=scripted({FAST: (0.3, GOOD)}, log), triage=fast_triage,
-    ))
+    res = run_sync(
+        execute_hybrid_pipeline(
+            IMG,
+            KEYS,
+            call=scripted({FAST: (0.3, GOOD)}, log),
+            triage=fast_triage,
+        )
+    )
     assert res.ok and res.answer == "B" and res.path == "fast" and res.provider == FAST
     assert ms_since(t) < 800 and res.latency_ms < 800
     assert log["started"] == [FAST]  # no tokens spent on vision models
@@ -165,23 +178,36 @@ def test_fallback_to_vision_latency():
     """OCR finds no valid text: vision models start right away, with no text-only call."""
     log: dict = {}
     t = time.perf_counter()
-    res = run_sync(execute_hybrid_pipeline(
-        IMG, KEYS, call=scripted({VISION: (0.1, GOOD)}, log), triage=vision_triage,
-    ))
+    res = run_sync(
+        execute_hybrid_pipeline(
+            IMG,
+            KEYS,
+            call=scripted({VISION: (0.1, GOOD)}, log),
+            triage=vision_triage,
+        )
+    )
     assert res.path == "vision" and FAST not in log["started"]
     assert ms_since(t) < 400
 
 
-@pytest.mark.parametrize("fast_reply", [
-    (0.02, "I think it is B"),  # malformed JSON
-    (0.02, '{"answer": "CANNOT", "explanation": "needs image"}'),
-    (0.02, RuntimeError("boom")),
-])
+@pytest.mark.parametrize(
+    "fast_reply",
+    [
+        (0.02, "I think it is B"),  # malformed JSON
+        (0.02, '{"answer": "CANNOT", "explanation": "needs image"}'),
+        (0.02, RuntimeError("boom")),
+    ],
+)
 def test_failover_is_instant_on_bad_fast_reply(fast_reply):
     t = time.perf_counter()
-    res = run_sync(execute_hybrid_pipeline(
-        IMG, KEYS, call=scripted({FAST: fast_reply, VISION: (0.05, GOOD)}), triage=fast_triage,
-    ))
+    res = run_sync(
+        execute_hybrid_pipeline(
+            IMG,
+            KEYS,
+            call=scripted({FAST: fast_reply, VISION: (0.05, GOOD)}),
+            triage=fast_triage,
+        )
+    )
     assert res.path == "vision" and FAST in res.errors
     assert ms_since(t) < 300  # far below the 1.5 s fast-path timeout
 
@@ -189,27 +215,45 @@ def test_failover_is_instant_on_bad_fast_reply(fast_reply):
 def test_failover_after_fast_timeout_and_late_fast_answer_can_still_win():
     log: dict = {}
     t = time.perf_counter()
-    res = run_sync(execute_hybrid_pipeline(
-        IMG, KEYS, call=scripted({FAST: (0.5, GOOD), VISION: (5, GOOD)}, log), triage=fast_triage, fast_timeout=0.1,
-    ))
+    res = run_sync(
+        execute_hybrid_pipeline(
+            IMG,
+            KEYS,
+            call=scripted({FAST: (0.5, GOOD), VISION: (5, GOOD)}, log),
+            triage=fast_triage,
+            fast_timeout=0.1,
+        )
+    )
     assert VISION in log["started"]  # vision joined at 0.1 s
     assert res.path == "fast" and ms_since(t) < 800  # the slow fast request still returned first
     assert VISION in log["cancelled"]
 
 
 def test_no_winner_returns_empty_result_without_raising():
-    res = run_sync(execute_hybrid_pipeline(
-        IMG, KEYS, call=scripted({k: (0.01, "garbage") for k in (FAST, VISION)}), triage=vision_triage, deadline=1,
-    ))
+    res = run_sync(
+        execute_hybrid_pipeline(
+            IMG,
+            KEYS,
+            call=scripted({k: (0.01, "garbage") for k in (FAST, VISION)}),
+            triage=vision_triage,
+            deadline=1,
+        )
+    )
     assert not res.ok and res.errors
 
 
 def test_stop_button_cancels_everything():
     log: dict = {}
     t = time.perf_counter()
-    res = run_sync(execute_hybrid_pipeline(
-        IMG, KEYS, call=scripted({}, log), triage=vision_triage, cancelled=lambda: ms_since(t) > 150,
-    ))
+    res = run_sync(
+        execute_hybrid_pipeline(
+            IMG,
+            KEYS,
+            call=scripted({}, log),
+            triage=vision_triage,
+            cancelled=lambda: ms_since(t) > 150,
+        )
+    )
     assert not res.ok and len(log["cancelled"]) == len(log["started"]) and ms_since(t) < 500
 
 
@@ -248,6 +292,7 @@ def test_solver_fastest_mode_uses_hybrid_then_falls_back(monkeypatch):
         return f"{provider}/{model}", "2) Paris", 0.01
 
     from helpers import aq
+
     monkeypatch.setattr(aq, "call_llm", llm)
     app.solve_once()
     out = outputs(app)

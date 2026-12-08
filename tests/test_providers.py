@@ -28,8 +28,8 @@ def script(monkeypatch, *steps):
     """Each call to SESSION.post takes the next step: a Reply to return or an exception to raise."""
     calls, queue = [], list(steps)
 
-    def post(url, headers=None, json=None, timeout=None):
-        calls.append({"url": url, "headers": headers, "body": json, "timeout": timeout})
+    def post(url, headers=None, json=None, timeout=None, **kw):
+        calls.append({"url": url, "headers": headers, "body": json, "timeout": timeout, **kw})
         step = queue.pop(0) if len(queue) > 1 else queue[0]
         if isinstance(step, Exception):
             raise step
@@ -220,11 +220,14 @@ def test_a_new_provider_only_needs_the_interface(monkeypatch):
         AIProvider()
 
 
-@pytest.mark.parametrize("reply,want", [
-    (Reply(429, headers={"retry-after": "7"}), 7),
-    (Reply(429, text="try again in 1m30s"), 90),
-    (Reply(429, text='"retryDelay": "12s"'), 12),
-])
+@pytest.mark.parametrize(
+    "reply,want",
+    [
+        (Reply(429, headers={"retry-after": "7"}), 7),
+        (Reply(429, text="try again in 1m30s"), 90),
+        (Reply(429, text='"retryDelay": "12s"'), 12),
+    ],
+)
 def test_parse_wait(reply, want):
     assert parse_wait(reply) == want
     assert parse_wait(Reply(429, text="quota per day")) > 0
@@ -247,7 +250,7 @@ def test_ollama_stalls_do_not_block_cloud_providers(monkeypatch):
     entered, release = threading.Event(), threading.Event()
     count, lock = [0], threading.Lock()
 
-    def post(url, headers=None, json=None, timeout=None):
+    def post(url, headers=None, json=None, timeout=None, **_kw):
         if "11434" in url:
             with lock:
                 count[0] += 1
@@ -297,3 +300,17 @@ def test_ollama_host_env_override(monkeypatch):
     monkeypatch.setattr(ollama_models.requests, "get", lambda u, timeout=1.0: (seen_urls.append(u), Resp())[1])
     assert ollama_models.ollama_models() == ["llava:latest"]
     assert seen_urls == ["http://192.168.1.50:11434/api/tags"]
+
+
+def test_only_ollama_refuses_redirects(monkeypatch):
+    """A redirect could re-send the screenshot to a host nobody approved: Ollama requests never follow one."""
+    calls = script(monkeypatch, Reply())
+    registry.call_llm("ollama", "", "llava:latest", MSG, max_timeout=5.0)
+    registry.call_llm("groq", "k", "llama", MSG, max_timeout=5.0)
+    assert calls[0]["allow_redirects"] is False and "allow_redirects" not in calls[1]
+
+
+def test_redirect_response_from_ollama_is_an_error_not_an_answer(monkeypatch):
+    script(monkeypatch, Reply(307, text="moved"))
+    with pytest.raises(RuntimeError, match="HTTP 307"):
+        registry.call_llm("ollama", "", "llava:latest", MSG, max_timeout=5.0)

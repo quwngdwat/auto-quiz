@@ -1,0 +1,90 @@
+name: Verify experiment artifacts
+
+# Checks the files under experiments/ and the benchmark dataset without any provider credential and without a single API request:
+# manifest and SHA-256 of every artifact, the independent evaluator (recomputes metrics from the raw predictions, reads the provider attempt
+# ledger), the dataset split manifest, the ground truth records, the test-set lock, the leakage audit, and report-to-result consistency.
+#
+# What a pass means: the artifacts are internally consistent and unchanged since the runner wrote them. It does not show that a provider
+# was really called, that the answer keys are true, or that a dashboard agrees. Mock experiments are labelled as such in every report.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "experiments/**"
+      - "evaluation/**"
+      - "benchmarks/**"
+      - "src/autoquiz/providers/**"
+      - ".github/workflows/verify-experiment.yml"
+  pull_request:  # never pull_request_target: a fork's code must not run next to this repository's secrets
+    paths:
+      - "experiments/**"
+      - "evaluation/**"
+      - "benchmarks/**"
+      - "src/autoquiz/providers/**"
+      - ".github/workflows/verify-experiment.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-experiment-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Make sure no provider credential is present
+        run: |
+          for v in GROQ_API_KEY GEMINI_API_KEY OPENROUTER_API_KEY COHERE_API_KEY; do
+            if [ -n "${!v:-}" ]; then echo "::error::$v is set. This workflow must run without provider credentials."; exit 1; fi
+          done
+
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+
+      # Standard library only, run before anything is installed: the evaluator does not import the benchmark runner or the application.
+      - name: Independent evaluator (manifest, SHA-256, recomputed metrics, attempt ledger, report consistency)
+        shell: bash
+        run: |
+          set -uo pipefail
+          shopt -s nullglob
+          found=0; failed=0
+          for manifest in experiments/*/experiment_manifest.json; do
+            dir=$(dirname "$manifest"); name=$(basename "$dir"); found=$((found + 1))
+            mkdir -p "$RUNNER_TEMP/verification/$name"
+            echo "::group::verify $name"
+            python -m evaluation.verify_experiment --experiment "$dir" --out "$RUNNER_TEMP/verification/$name" --strict || failed=$((failed + 1))
+            echo "::endgroup::"
+            cat "$RUNNER_TEMP/verification/$name/verification_report.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          done
+          if [ "$found" -eq 0 ]; then echo "::error::no experiment_manifest.json under experiments/, so nothing was verified"; exit 1; fi
+          if [ "$failed" -ne 0 ]; then echo "::error::$failed of $found experiment(s) failed verification"; exit 1; fi
+          echo "$found experiment(s) verified"
+
+      - run: python -m pip install -e .
+
+      - name: Dataset split manifest (ids, hashes, duplicates and near-duplicates between splits)
+        run: python -m benchmarks.splits check --dataset benchmarks/datasets/v2
+
+      - name: Ground truth records (schema, status and method, no model-derived labels)
+        run: python -m benchmarks.ground_truth check --dataset benchmarks/datasets/v2
+
+      - name: Test set lock (the test questions and answers are the locked ones; history is coherent)
+        run: python -m benchmarks.testlock check --dataset benchmarks/datasets/v2
+
+      - name: Leakage checker
+        run: python -m benchmarks.leakage benchmarks/datasets/v2
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verification-reports
+          path: ${{ runner.temp }}/verification/
+          retention-days: 14
+          if-no-files-found: ignore

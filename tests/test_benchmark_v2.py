@@ -1,4 +1,5 @@
 """Comprehensive unit, integration, image-benchmark, and leakage-prevention tests for Benchmark V2."""
+
 import csv
 import json
 from pathlib import Path
@@ -40,11 +41,25 @@ def _ev(
     strategy: str = "weighted",
 ) -> QuestionEvaluation:
     return QuestionEvaluation(
-        strategy=strategy, question_id=qid, category="mathematics", difficulty="easy", split=split,
-        predicted_raw=pred, predicted_label=pred, ground_truth=gt,
-        correct=correct, answered=answered, confidence=conf,
-        latency_s=lat, requests_count=1, timeout_count=0, error_count=0 if answered else 1,
-        input_tokens=100, output_tokens=20, cost_usd=cost, unknown_cost_requests=1 if cost is None else 0,
+        strategy=strategy,
+        question_id=qid,
+        category="mathematics",
+        difficulty="easy",
+        split=split,
+        predicted_raw=pred,
+        predicted_label=pred,
+        ground_truth=gt,
+        correct=correct,
+        answered=answered,
+        confidence=conf,
+        latency_s=lat,
+        requests_count=1,
+        timeout_count=0,
+        error_count=0 if answered else 1,
+        input_tokens=100,
+        output_tokens=20,
+        cost_usd=cost,
+        unknown_cost_requests=1 if cost is None else 0,
     )
 
 
@@ -73,9 +88,15 @@ def test_dataset_checksum_is_line_ending_independent(tmp_path):
 
 def test_dataset_schema_validation_rejects_bad_items(tmp_path):
     base = Question(
-        id="t1", category="mathematics", difficulty="easy", question_type="multiple_choice",
-        question="2 + 2?", options={"A": "3", "B": "4"}, correct_answer="B",
-        split="train", metadata={"verified": True},
+        id="t1",
+        category="mathematics",
+        difficulty="easy",
+        question_type="multiple_choice",
+        question="2 + 2?",
+        options={"A": "3", "B": "4"},
+        correct_answer="B",
+        split="train",
+        metadata={"verified": True},
     )
     validate_dataset([base])
 
@@ -93,9 +114,16 @@ def test_dataset_schema_validation_rejects_bad_items(tmp_path):
 
     with pytest.raises(DatasetValidationError, match="missing image"):
         img_q = Question(
-            id="i1", category="image_based", difficulty="easy", question_type="image_open",
-            question="Read?", options=None, correct_answer="42", split="test",
-            image="missing.png", metadata={"verified": True},
+            id="i1",
+            category="image_based",
+            difficulty="easy",
+            question_type="image_open",
+            question="Read?",
+            options=None,
+            correct_answer="42",
+            split="test",
+            image="missing.png",
+            metadata={"verified": True},
         )
         validate_dataset([img_q], base_dir=tmp_path)
 
@@ -103,9 +131,15 @@ def test_dataset_schema_validation_rejects_bad_items(tmp_path):
 def test_stratified_split_is_deterministic():
     qs = [
         Question(
-            id=f"q{i}", category="mathematics" if i % 2 == 0 else "database",
-            difficulty="easy", question_type="open", question=f"Q {i}?",
-            options=None, correct_answer=str(i), split="train", metadata={"verified": True},
+            id=f"q{i}",
+            category="mathematics" if i % 2 == 0 else "database",
+            difficulty="easy",
+            question_type="open",
+            question=f"Q {i}?",
+            options=None,
+            correct_answer=str(i),
+            split="train",
+            metadata={"verified": True},
         )
         for i in range(20)
     ]
@@ -116,9 +150,15 @@ def test_stratified_split_is_deterministic():
 
 def test_normalization_rejects_refusals_and_maps_choices():
     q = Question(
-        id="n1", category="database", difficulty="easy", question_type="multiple_choice",
-        question="SQL?", options={"A": "WHERE", "B": "HAVING"}, correct_answer="B",
-        split="test", metadata={"verified": True},
+        id="n1",
+        category="database",
+        difficulty="easy",
+        question_type="multiple_choice",
+        question="SQL?",
+        options={"A": "WHERE", "B": "HAVING"},
+        correct_answer="B",
+        split="test",
+        metadata={"verified": True},
     )
     assert normalize_prediction(q, "2) HAVING") == ("B", True)
     assert normalize_prediction(q, "CANNOT") == (None, False)
@@ -237,7 +277,9 @@ def test_image_benchmark_and_error_rates():
     img_only = [q for q in imgs if q.is_image]
     by_image = {to_data_url(render_question_image(q, ds.path)): q for q in img_only}
     res = run_image_benchmark(
-        img_only, ds.path, make_mock_executor(seed=42, questions_by_prompt=by_prompt, questions_by_image=by_image),
+        img_only,
+        ds.path,
+        make_mock_executor(seed=42, questions_by_prompt=by_prompt, questions_by_image=by_image),
     )
     assert set(res["summary"]) == {"text_only", "transcription", "image_direct", "full_pipeline"}
     assert res["summary"]["transcription"]["transcription_accuracy"] == 1.0

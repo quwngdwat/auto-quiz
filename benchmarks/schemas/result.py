@@ -17,6 +17,24 @@ class ModelResponseRecord:
     timed_out: bool = False
     error: str = ""
     weight: float = 1.0
+    confidence: float | None = None  # self-reported, 0..1; None when the model gave none
+    # Provenance: copied from the provider's response, None when the provider sent nothing. Never filled with guesses.
+    request_id: str | None = None
+    request_id_source: str | None = None
+    response_id: str | None = None
+    local_correlation_id: str | None = None  # made locally, not issued by a provider
+    provider_model_version: str | None = None
+    provider_usage: dict[str, Any] | None = None
+    provider_cost_usd: float | None = None  # a cost the provider reported; cost_usd above is computed from pricing.json
+    response_timestamp: str | None = None
+    http_status: int | None = None
+    attempts: tuple[dict[str, Any], ...] = ()  # one dict per real HTTP request (HttpAttempt as a dict), retries included
+    raw_response: str | None = None  # the reply as received; raw_answer is the parsed answer
+    prompt_hash: str | None = None  # sha256 of the prompt text
+    cache_hit: bool = False  # True: answered from the shared benchmark cache, no request was sent for this record
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "attempts", tuple(self.attempts or ()))  # a checkpoint reload gives a list
 
 
 @dataclass(frozen=True)
@@ -88,3 +106,5 @@ class StrategySummary:
     by_model: dict[str, dict[str, Any]]
     baseline_comparison: dict[str, Any] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
+    by_language: dict[str, dict[str, Any]] = field(default_factory=dict)
+    by_question_type: dict[str, dict[str, Any]] = field(default_factory=dict)

@@ -11,6 +11,7 @@ _OLLAMA_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_OLLAMA)
 
 class OllamaProvider(ChatProvider):
     timeout = 30.0
+    follow_redirects = False  # a redirect could carry the screenshot to a host the user never approved
     max_retries = 0  # a local server that is down will not come back within a backoff
 
     def _semaphore(self) -> threading.BoundedSemaphore:
@@ -47,3 +48,9 @@ class OllamaProvider(ChatProvider):
         if response.status_code in (429, 401):
             return super().status_error(name, model, response)
         return None
+
+    def extract_request_id(self, data: dict[str, Any], headers: Any) -> tuple[str | None, str | None]:
+        return None, None  # a local server issues nothing a third party could check
+
+    def extract_response_id(self, data: dict[str, Any]) -> str | None:
+        return None  # Ollama's body `id` is made up by the local server; only the local correlation id is kept

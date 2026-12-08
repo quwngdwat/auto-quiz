@@ -1,11 +1,12 @@
 """Tkinter front end. It never calls an AI API for answers: that is the Solver's job."""
+
 import os
 import queue
 import re
 import threading
 import time
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 import keyboard
 
@@ -19,6 +20,9 @@ from autoquiz.core.config import (
     MODELS,
     MODES,
     PROVIDERS,
+    classify_endpoint,
+    endpoint_origin,
+    ollama_base,
 )
 from autoquiz.core.logger import redact
 from autoquiz.core.sound import sfx
@@ -27,6 +31,7 @@ from autoquiz.engine.stats import load_dynamic_weights
 from autoquiz.providers import registry
 from autoquiz.storage.config_store import load_cfg, save_cfg
 from autoquiz.storage.history_store import HistoryStore
+from autoquiz.storage.question_bank import QuestionBank
 from autoquiz.storage.secrets import SecretStore, system_backend
 from autoquiz.ui.dashboard import show_dashboard
 from autoquiz.ui.region import open_selector
@@ -78,12 +83,19 @@ class App:
         self._worker = None
         self.selecting = False
         self.region = self.cfg.get("region")
+        self.presets: dict[str, object] = dict(self.cfg.get("region_presets") or {})
         self.ollama_name = None
         self.hotkey = self.cfg.get("hotkey", DEFAULT_HOTKEY)
         self._hotkey_ref = None
         self.solver = Solver(
-            capture=self._hide_and_grab, history=self.history, events=self.q, sound=sfx,
-            preferred_local=(self.cfg.get("ollama_model") or "").strip(), hybrid=True,
+            capture=self._hide_and_grab,
+            history=self.history,
+            events=self.q,
+            sound=sfx,
+            preferred_local=(self.cfg.get("ollama_model") or "").strip(),
+            hybrid=True,
+            bank=QuestionBank() if self.cfg.get("question_bank") else None,
+            ollama_consent=lambda origin: origin in self.cfg.get("ollama_remote_consent", []),
         )
 
         self._style()
@@ -134,19 +146,51 @@ class App:
             self.allow_vars[provider].set(agreed)
         return True
 
+    def _ensure_ollama_consent(self):
+        """A non-local Ollama (LAN included) gets the screen only after an explicit yes, asked once per address."""
+        origin = endpoint_origin(ollama_base())
+        asked = self.cfg.get("ollama_remote_asked", [])
+        if classify_endpoint(origin) == "loopback" or origin in asked:
+            return
+        plain = " It is not encrypted (http)." if origin.startswith("http://") else ""
+        agreed = messagebox.askyesno(
+            "Send screen content to another computer?",
+            f"Ollama is set to {origin}, which is not this computer.{plain}\n\n"
+            "The captured screen area, and text read from it, would be sent there. Allow?",
+            parent=self.root,
+        )
+        self.cfg["ollama_remote_asked"] = asked + [origin]
+        if agreed:
+            self.cfg["ollama_remote_consent"] = self.cfg.get("ollama_remote_consent", []) + [origin]
+            threading.Thread(target=self._ollama_init, daemon=True).start()
+        save_cfg(self.cfg)
+
     def save_consent(self):
         self.cfg["consent"] = [p for p, v in self.allow_vars.items() if v.get()]
         asked = self.cfg.get("consent_asked", [])
-        self.cfg["consent_asked"] = [
-            p for p in CLOUD_PROVIDERS if p in asked or p in self.cfg["consent"] or self.get_key(p)
-        ]
+        self.cfg["consent_asked"] = [p for p in CLOUD_PROVIDERS if p in asked or p in self.cfg["consent"] or self.get_key(p)]
         save_cfg(self.cfg)
+        self._privacy_changed()
+
+    def _privacy_changed(self):
         self.solver.cache.clear()
         if hasattr(self.solver, "phash_cache"):
             self.solver.phash_cache.clear()
         if self.solver.running.is_set():
             self.solver.running.clear()
             self.log("Privacy settings changed: stopped the running request.")
+
+    def ollama_consents(self):
+        return list(self.cfg.get("ollama_remote_consent", []))
+
+    def revoke_ollama_consent(self, origin):
+        """Effective on the next request (the Solver asks cfg every time). A request already on the wire cannot be recalled.
+        The origin is also forgotten as 'asked', so the next Start asks again instead of silently refusing."""
+        for key in ("ollama_remote_consent", "ollama_remote_asked"):
+            self.cfg[key] = [o for o in self.cfg.get(key, []) if o != origin]
+        save_cfg(self.cfg)
+        self.log(f"Revoked: nothing more is sent to Ollama at {origin}.")
+        self._privacy_changed()
 
     def save_privacy(self):
         try:
@@ -155,6 +199,13 @@ class App:
             days = 0
         self.history.enabled, self.history.retention_days = bool(self.history_var.get()), days
         self.cfg["history_enabled"], self.cfg["history_days"] = self.history.enabled, days
+        want_bank = bool(self.bank_var.get())
+        if want_bank and self.solver.bank is None:
+            self.solver.bank = QuestionBank()
+        elif not want_bank and self.solver.bank is not None:
+            self.solver.bank.close()
+            self.solver.bank = None
+        self.cfg["question_bank"] = want_bank
         save_cfg(self.cfg)
         removed = self.history.purge_expired()
         if removed:
@@ -249,8 +300,13 @@ class App:
         st.theme_use("clam")
         st.configure(
             "D.TCombobox",
-            fieldbackground=CARD2, background=CARD2, foreground=TEXT,
-            arrowcolor=ORANGE, bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER,
+            fieldbackground=CARD2,
+            background=CARD2,
+            foreground=TEXT,
+            arrowcolor=ORANGE,
+            bordercolor=BORDER,
+            lightcolor=BORDER,
+            darkcolor=BORDER,
             padding=5,
         )
         st.map(
@@ -279,9 +335,18 @@ class App:
     def _flat_btn(self, parent, text, cmd, bg=BORDER, hi=None, fg=TEXT, size=9, **kw):
         hi = hi or "#3d4a70"
         b = tk.Button(
-            parent, text=text, command=cmd, bg=bg, fg=fg, activebackground=hi,
-            activeforeground=fg, relief="flat", bd=0, cursor="hand2",
-            font=self._font(size, bold=True), **kw,
+            parent,
+            text=text,
+            command=cmd,
+            bg=bg,
+            fg=fg,
+            activebackground=hi,
+            activeforeground=fg,
+            relief="flat",
+            bd=0,
+            cursor="hand2",
+            font=self._font(size, bold=True),
+            **kw,
         )
         b.bind("<Enter>", lambda _e: b.config(bg=hi))
         b.bind("<Leave>", lambda _e: b.config(bg=bg))
@@ -300,9 +365,7 @@ class App:
         head = tk.Frame(r, bg=BG)
         head.pack(fill="x", pady=(10, 0))
         tk.Label(head, text="⚡ Auto Solve", font=F(22, bold=True), fg=ORANGE, bg=BG).pack()
-        tk.Label(
-            head, text="AI QuizSolver", font=F(9, italic=True), fg=MUTED, bg=BG
-        ).pack()
+        tk.Label(head, text="AI QuizSolver", font=F(9, italic=True), fg=MUTED, bg=BG).pack()
         tk.Label(r, text="─────  ◆  ─────", font=F(9), fg=BORDER, bg=BG).pack(pady=(2, 8))
 
         # --- status bar: key / OCR ---
@@ -310,15 +373,27 @@ class App:
         self.key_lbl = tk.Label(ban, bg=CARD, fg=GREEN, font=F(9, bold=True))
         self.key_lbl.pack(side="left", padx=10, pady=6)
         tk.Label(
-            ban, bg=CARD, fg=GREEN if HAS_OCR else MUTED, font=F(9, italic=True),
+            ban,
+            bg=CARD,
+            fg=GREEN if HAS_OCR else MUTED,
+            font=F(9, italic=True),
             text="OCR: ON" if HAS_OCR else "OCR: OFF",
         ).pack(side="right", padx=10)
 
         # --- main button ---
         self.btn = tk.Button(
-            r, text=self._btn_label(False), command=self.toggle, bg=BRICK, fg=TEXT,
-            activebackground=BRICK_HI, activeforeground=TEXT, relief="flat",
-            font=F(14, bold=True), pady=7, cursor="hand2", bd=0,
+            r,
+            text=self._btn_label(False),
+            command=self.toggle,
+            bg=BRICK,
+            fg=TEXT,
+            activebackground=BRICK_HI,
+            activeforeground=TEXT,
+            relief="flat",
+            font=F(14, bold=True),
+            pady=7,
+            cursor="hand2",
+            bd=0,
         )
         self.btn.pack(fill="x", padx=12, pady=(0, 7))
         self.btn.bind("<Enter>", lambda _e: self.solver.running.is_set() or self.btn.config(bg=BRICK_HI))
@@ -329,18 +404,27 @@ class App:
         inner = tk.Frame(ans, bg=CARD)
         inner.pack(fill="x", padx=10, pady=(10, 4))
         self.ans_num = tk.Label(
-            inner, text="·", font=F(28, bold=True), fg=TEXT, bg=BRICK, width=2,
+            inner,
+            text="·",
+            font=F(28, bold=True),
+            fg=TEXT,
+            bg=BRICK,
+            width=2,
         )
         self.ans_num.pack(side="left", padx=(0, 10), fill="y")
 
         self.ans_lbl = tk.Label(
-            inner, text="—", font=F(13, bold=True), fg=ORANGE, bg=CARD,
-            wraplength=215, justify="left", anchor="w", cursor="hand2"
+            inner, text="—", font=F(13, bold=True), fg=ORANGE, bg=CARD, wraplength=215, justify="left", anchor="w", cursor="hand2"
         )
         self.ans_lbl.pack(side="left", fill="both", expand=True)
         self.ans_lbl.bind("<Button-1>", self.copy_answer)
         self.conf_lbl = tk.Label(
-            ans, text="Confidence: —", font=F(8, bold=True), fg=MUTED, bg=CARD, anchor="w",
+            ans,
+            text="Confidence: —",
+            font=F(8, bold=True),
+            fg=MUTED,
+            bg=CARD,
+            anchor="w",
         )
         self.conf_lbl.pack(fill="x", padx=12, pady=(0, 8))
 
@@ -354,7 +438,11 @@ class App:
         tk.Label(mrow, text="Mode", bg=CARD, fg=MUTED, font=F(9, italic=True)).pack(anchor="w", padx=10, pady=(6, 0))
         self.mode_var = tk.StringVar(value=MODES[1])
         ttk.Combobox(
-            mrow, textvariable=self.mode_var, values=MODES, state="readonly", style="D.TCombobox",
+            mrow,
+            textvariable=self.mode_var,
+            values=MODES,
+            state="readonly",
+            style="D.TCombobox",
         ).pack(fill="x", padx=10, pady=(2, 8))
 
         # --- capture area ---
@@ -365,12 +453,30 @@ class App:
         saved = self.cfg.get("capture_mode")
         self.capture_var = tk.StringVar(value=saved if saved in CAPTURE_MODES else CAPTURE_MODES[0])
         cap_box = ttk.Combobox(
-            cline, textvariable=self.capture_var, values=CAPTURE_MODES, state="readonly",
-            width=16, style="D.TCombobox",
+            cline,
+            textvariable=self.capture_var,
+            values=CAPTURE_MODES,
+            state="readonly",
+            width=16,
+            style="D.TCombobox",
         )
         cap_box.pack(side="left", fill="x", expand=True)
         cap_box.bind("<<ComboboxSelected>>", lambda _e: self._on_capture_mode())
         self._flat_btn(cline, "Select", self.select_region, padx=8, pady=3).pack(side="left", padx=(8, 0))
+        pline = tk.Frame(crow, bg=CARD)
+        pline.pack(fill="x", padx=10, pady=(0, 8))
+        self.preset_var = tk.StringVar()
+        self.preset_box = ttk.Combobox(
+            pline,
+            textvariable=self.preset_var,
+            values=list(self.presets),
+            state="readonly",
+            width=16,
+            style="D.TCombobox",
+        )
+        self.preset_box.pack(side="left", fill="x", expand=True)
+        self.preset_box.bind("<<ComboboxSelected>>", lambda _e: self._on_preset())
+        self._flat_btn(pline, "Delete", self._delete_preset, padx=8, pady=3).pack(side="left", padx=(8, 0))
 
         # --- settings & privacy state (edited in a separate window) ---
         self._settings_win = None
@@ -379,43 +485,75 @@ class App:
         self.loop_var = tk.BooleanVar(value=False)
         self.sound_var = tk.BooleanVar(value=True)
         self.delay_var = tk.DoubleVar(value=1.5)
-        self.key_vars = {
-            pr: tk.StringVar(value=self.secrets.get_saved(info["cfg"]))
-            for pr, info in PROVIDERS.items() if pr != "ollama"
-        }
+        self.key_vars = {pr: tk.StringVar(value=self.secrets.get_saved(info["cfg"])) for pr, info in PROVIDERS.items() if pr != "ollama"}
         self.allow_vars = {p: tk.BooleanVar(value=p in self.allowed()) for p in CLOUD_PROVIDERS}
         self.history_var = tk.BooleanVar(value=self.history.enabled)
         self.retention_var = tk.StringVar(value=str(self.history.retention_days))
+        self.bank_var = tk.BooleanVar(value=self.solver.bank is not None)
         self._refresh_key_label()
 
         # --- settings & statistics buttons ---
         nav = tk.Frame(r, bg=BG)
         nav.pack(fill="x", padx=16, pady=(2, 6))
         self.settings_btn = self._flat_btn(
-            nav, "⚙ Settings", lambda: open_settings(self), bg=CARD, hi="#1e2440", fg=MUTED, pady=5,
+            nav,
+            "⚙ Settings",
+            lambda: open_settings(self),
+            bg=CARD,
+            hi="#1e2440",
+            fg=MUTED,
+            pady=5,
         )
         self.settings_btn.pack(side="left", fill="x", expand=True, padx=(0, 4))
         self.stats_btn = self._flat_btn(
-            nav, "☰ Model stats", lambda: show_dashboard(self.root, self.history, self.solver.metrics), bg=CARD, hi="#1e2440", fg=MUTED, pady=5,
+            nav,
+            "☰ Model stats",
+            lambda: show_dashboard(self.root, self.history, self.solver.metrics),
+            bg=CARD,
+            hi="#1e2440",
+            fg=MUTED,
+            pady=5,
         )
         self.stats_btn.pack(side="left", fill="x", expand=True, padx=(4, 0))
 
         # --- status + log ---
         self.status = tk.Label(
-            r, text="Ready", bg=BG, fg=MUTED, font=F(9, italic=True),
-            wraplength=285, justify="left", anchor="w",
+            r,
+            text="Ready",
+            bg=BG,
+            fg=MUTED,
+            font=F(9, italic=True),
+            wraplength=285,
+            justify="left",
+            anchor="w",
         )
         self.status.pack(fill="x", padx=18)
         self.log_open = bool(self.cfg.get("ui_log_open", True))
         self.log_btn = tk.Button(
-            r, command=self._toggle_log, bg=BG, fg=MUTED, activebackground=BG,
-            activeforeground=ORANGE, relief="flat", bd=0, anchor="w", cursor="hand2",
+            r,
+            command=self._toggle_log,
+            bg=BG,
+            fg=MUTED,
+            activebackground=BG,
+            activeforeground=ORANGE,
+            relief="flat",
+            bd=0,
+            anchor="w",
+            cursor="hand2",
             font=F(9, bold=True),
         )
         self.log_btn.pack(fill="x", padx=18, pady=(4, 0))
         self.log_box = tk.Text(
-            r, height=5, width=38, bg=CARD2, fg=MUTED, relief="flat",
-            font=F(8, mono=True), state="disabled", highlightbackground=BORDER, highlightthickness=1,
+            r,
+            height=5,
+            width=38,
+            bg=CARD2,
+            fg=MUTED,
+            relief="flat",
+            font=F(8, mono=True),
+            state="disabled",
+            highlightbackground=BORDER,
+            highlightthickness=1,
         )
 
         # --- footer ---
@@ -423,7 +561,11 @@ class App:
         foot.pack(fill="x", side="bottom")
         tk.Label(foot, text="◆", font=F(9), fg=BORDER, bg=BG).pack(side="left", padx=(16, 0), pady=(2, 8))
         tk.Label(
-            foot, text=CREDIT, font=F(8, italic=True), fg=MUTED, bg=BG,
+            foot,
+            text=CREDIT,
+            font=F(8, italic=True),
+            fg=MUTED,
+            bg=BG,
         ).pack(side="right", padx=(0, 14), pady=(2, 8))
 
         self._apply_log()
@@ -433,6 +575,25 @@ class App:
         save_cfg(self.cfg)
         if self.capture_var.get() == CAPTURE_MODES[1] and not self.region:
             self.select_region()
+
+    def _store_presets(self):
+        self.cfg["region_presets"] = self.presets
+        self.preset_box["values"] = list(self.presets)
+        save_cfg(self.cfg)
+
+    def _on_preset(self):
+        region = self.presets.get(self.preset_var.get())
+        if region:
+            self.region = region
+            self.cfg["region"] = region
+            self.capture_var.set(CAPTURE_MODES[1])
+            self.cfg["capture_mode"] = CAPTURE_MODES[1]
+            save_cfg(self.cfg)
+
+    def _delete_preset(self):
+        if self.presets.pop(self.preset_var.get(), None) is not None:
+            self.preset_var.set("")
+            self._store_presets()
 
     def select_region(self, then=None):
         """Cover the screen with a screenshot so the user can drag to select a region."""
@@ -456,8 +617,13 @@ class App:
             self.cfg["region"] = region
             self.capture_var.set(CAPTURE_MODES[1])
             self.cfg["capture_mode"] = CAPTURE_MODES[1]
-            save_cfg(self.cfg)
-            self.log("Capture region saved.")
+            n = len(self.presets) + 1
+            while f"Region {n}" in self.presets:  # shortcut: auto-named, no rename; add a rename box if users want it
+                n += 1
+            self.presets[f"Region {n}"] = region
+            self.preset_var.set(f"Region {n}")
+            self._store_presets()
+            self.log(f"Capture region saved as preset 'Region {n}'.")
             if then:
                 self.root.after(200, then)
         elif not self.region:
@@ -525,9 +691,7 @@ class App:
             else:
                 any_key = any_key or ok
             parts.append(f"{info['label'].split(' ')[0]} {'✓' if ok else '✗'}")
-        self.key_lbl.config(
-            text="Key: " + "  ".join(parts), fg=GREEN if any_key else "#ff6b6b"
-        )
+        self.key_lbl.config(text="Key: " + "  ".join(parts), fg=GREEN if any_key else "#ff6b6b")
 
     def save_keys(self):
         secure = True
@@ -599,6 +763,7 @@ class App:
         keys = {p: self.get_key(p) for p in PROVIDERS}
         if not self._ensure_consent(keys):
             return
+        self._ensure_ollama_consent()
         if not any(keys[p] for p in CLOUD_PROVIDERS if p in self.allowed()):
             self.log("No allowed cloud provider with a key. Only local Ollama will be used, if available.")
 
@@ -621,9 +786,7 @@ class App:
             sfx("start")
         self.solver.running.set()
         self.btn.config(text=self._btn_label(True), bg=BRICK_RUN)
-        self._worker = threading.Thread(
-            target=self.solver.run, args=(self.loop_var.get(), delay), daemon=True
-        )
+        self._worker = threading.Thread(target=self.solver.run, args=(self.loop_var.get(), delay), daemon=True)
         self._worker.start()
 
     def _set_alpha(self, value):

@@ -1,0 +1,325 @@
+{
+  "timestamp_utc": "2026-12-06T14:35:42Z",
+  "software_version": "2.0.0",
+  "dataset_version": "2.0.0",
+  "dataset_checksum": "c66b04faad632387938dfb3b813d243d9982d38e20ceb6af5696be274cabf965",
+  "test_fingerprint": "95226ad304e2c95295e3cfbdd12f7c76a10cca6636724a1a0db95126a1dd1467",
+  "config_fingerprint": "c4ed460bbb28f10ef1903deec4c6a185872b9a595decb88eb3c9c968b92bf013",
+  "config": {
+    "schema_version": 1,
+    "execution_mode": "mock",
+    "dataset": {
+      "version": "2.0.0",
+      "checksum": "c66b04faad632387938dfb3b813d243d9982d38e20ceb6af5696be274cabf965",
+      "split_manifest_sha256": "41e2a174df2ba39f7bf3d4fe75ccf51c65393979d649e2ee4fbee3fbb111e43e",
+      "test_fingerprint": "95226ad304e2c95295e3cfbdd12f7c76a10cca6636724a1a0db95126a1dd1467"
+    },
+    "seed": 42,
+    "strategies": [
+      "single",
+      "majority",
+      "weighted",
+      "dynamic",
+      "adaptive_base",
+      "domain",
+      "confidence",
+      "complementarity",
+      "adaptive"
+    ],
+    "domain_source": "classifier",
+    "include_image": false,
+    "share_responses": true,
+    "targets": [
+      "gemini/gemini-3.1-flash-lite",
+      "gemini/gemini-3.5-flash-lite",
+      "groq/openai/gpt-oss-120b",
+      "groq/openai/gpt-oss-20b",
+      "groq/qwen/qwen3.8-27b"
+    ],
+    "providers_with_key": {
+      "cohere": true,
+      "gemini": true,
+      "groq": true,
+      "ollama": true,
+      "openrouter": true
+    },
+    "prompt_version": "23218d7d496b9fc34237ff7c87f515d2111b17d04548bd215690037ebc96a991",
+    "evaluation": {
+      "bootstrap_resamples": 1000,
+      "interval": 0.95,
+      "calibration": "validation split only",
+      "scored_split": "test"
+    },
+    "retry": {
+      "strategy_calls_per_model_call": 2,
+      "rate_limit_wait_cap_s": 5.0,
+      "transient_statuses": [
+        500,
+        502,
+        503,
+        504
+      ],
+      "groq": {
+        "max_retries": 2,
+        "backoff_base_s": 0.5,
+        "parameter_fallback_after_400": true
+      },
+      "gemini": {
+        "max_retries": 2,
+        "backoff_base_s": 0.5,
+        "parameter_fallback_after_400": true
+      },
+      "openrouter": {
+        "max_retries": 2,
+        "backoff_base_s": 0.5,
+        "parameter_fallback_after_400": false
+      },
+      "cohere": {
+        "max_retries": 2,
+        "backoff_base_s": 0.5,
+        "parameter_fallback_after_400": false
+      },
+      "ollama": {
+        "max_retries": 0,
+        "backoff_base_s": 0.5,
+        "parameter_fallback_after_400": false
+      }
+    },
+    "timeout": {
+      "executor_min_timeout_s": 0.0,
+      "groq": 15.0,
+      "gemini": 15.0,
+      "openrouter": 15.0,
+      "cohere": 25.0,
+      "ollama": 30.0
+    },
+    "concurrency": {
+      "max_concurrent_requests": 8,
+      "models_in_parallel_per_question": true
+    },
+    "cache": {
+      "shared_responses_in_memory": true,
+      "full_pipeline_ttl_cache": false,
+      "full_pipeline_ocr": false
+    },
+    "pricing": {
+      "version": "1.0.0",
+      "sha256": "2549e3ee25d24ac0d9e062ef5368de11cdce3df79253e5d2dd2012779b5394de"
+    }
+  },
+  "frozen_state": {
+    "single": {
+      "after_prepare": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "unchanged": true,
+      "after_validation": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "after_test": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "majority": {
+      "after_prepare": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "unchanged": true,
+      "after_validation": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "after_test": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "weighted": {
+      "after_prepare": "3c6dd6d70e8c1e46635c243d60365a76a3221d848eeb7ce5445dc0c96c61a02d",
+      "unchanged": true,
+      "after_validation": "3c6dd6d70e8c1e46635c243d60365a76a3221d848eeb7ce5445dc0c96c61a02d",
+      "after_test": "3c6dd6d70e8c1e46635c243d60365a76a3221d848eeb7ce5445dc0c96c61a02d"
+    },
+    "dynamic": {
+      "after_prepare": "8728db39c6b121286ec250ea04a8747bc8ee4587809a1442478868683eac5f23",
+      "unchanged": true,
+      "after_validation": "8728db39c6b121286ec250ea04a8747bc8ee4587809a1442478868683eac5f23",
+      "after_test": "8728db39c6b121286ec250ea04a8747bc8ee4587809a1442478868683eac5f23"
+    },
+    "adaptive_base": {
+      "after_prepare": "36ab4c1fb4060924d1b5a33aca83dcb3159b27b6ccab5d7b3e51b462da908185",
+      "unchanged": true,
+      "after_validation": "36ab4c1fb4060924d1b5a33aca83dcb3159b27b6ccab5d7b3e51b462da908185",
+      "after_test": "36ab4c1fb4060924d1b5a33aca83dcb3159b27b6ccab5d7b3e51b462da908185"
+    },
+    "domain": {
+      "after_prepare": "1ab32e16844c47514ebfc862f1b49bc449b368d636e4a85bd570fcd3527446b5",
+      "unchanged": true,
+      "after_validation": "1ab32e16844c47514ebfc862f1b49bc449b368d636e4a85bd570fcd3527446b5",
+      "after_test": "1ab32e16844c47514ebfc862f1b49bc449b368d636e4a85bd570fcd3527446b5"
+    },
+    "confidence": {
+      "after_prepare": "e06ab585d93074604f927d18b6742b21e82cfca3be5ea57afc3e009d0a6161e9",
+      "unchanged": true,
+      "after_validation": "e06ab585d93074604f927d18b6742b21e82cfca3be5ea57afc3e009d0a6161e9",
+      "after_test": "e06ab585d93074604f927d18b6742b21e82cfca3be5ea57afc3e009d0a6161e9"
+    },
+    "complementarity": {
+      "after_prepare": "00e0e72b4dbd65b8e2b1a8f471f6d9aa15d3c40a5d0e47268c9db8b4887ba2af",
+      "unchanged": true,
+      "after_validation": "00e0e72b4dbd65b8e2b1a8f471f6d9aa15d3c40a5d0e47268c9db8b4887ba2af",
+      "after_test": "00e0e72b4dbd65b8e2b1a8f471f6d9aa15d3c40a5d0e47268c9db8b4887ba2af"
+    },
+    "adaptive": {
+      "after_prepare": "4610891261ed4adb7ee10773ac10833e3d3b80a8788d35204655a2e2edaf9bba",
+      "unchanged": true,
+      "after_validation": "4610891261ed4adb7ee10773ac10833e3d3b80a8788d35204655a2e2edaf9bba",
+      "after_test": "4610891261ed4adb7ee10773ac10833e3d3b80a8788d35204655a2e2edaf9bba"
+    }
+  },
+  "dataset_provenance": {
+    "author_curated": 181,
+    "automatically_generated": 30
+  },
+  "verification_breakdown": {
+    "author_asserted": 211
+  },
+  "unverified_excluded": 0,
+  "dataset_counts": {
+    "train": 109,
+    "validation": 37,
+    "test": 35,
+    "image_total": 30
+  },
+  "pricing_version": "1.0.0",
+  "seed": 42,
+  "experiment_id": "sample-mock-001",
+  "execution_mode": "mock",
+  "interrupted": false,
+  "interruption": {},
+  "rate_limited": "",
+  "strategies_requested": [
+    "single",
+    "majority",
+    "weighted",
+    "dynamic",
+    "adaptive_base",
+    "domain",
+    "confidence",
+    "complementarity",
+    "adaptive"
+  ],
+  "strategies_completed": [
+    "single",
+    "majority",
+    "weighted",
+    "dynamic",
+    "adaptive_base",
+    "domain",
+    "confidence",
+    "complementarity",
+    "adaptive"
+  ],
+  "models_configured": [
+    "gemini/gemini-3.5-flash-lite",
+    "gemini/gemini-3.1-flash-lite",
+    "groq/qwen/qwen3.8-27b",
+    "groq/openai/gpt-oss-20b",
+    "groq/openai/gpt-oss-120b"
+  ],
+  "providers_configured": {
+    "groq": "https://api.groq.com/openai/v1/chat/completions",
+    "gemini": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+    "openrouter": "https://openrouter.ai/api/v1/chat/completions",
+    "cohere": "https://api.cohere.com/v2/chat",
+    "ollama": "http://127.0.0.1:11434/v1/chat/completions"
+  },
+  "preparation": {
+    "single": {},
+    "majority": {},
+    "weighted": {},
+    "dynamic": {
+      "fit_questions": 146,
+      "feedback_rows": 146,
+      "frozen_multipliers": {
+        "gemini/gemini-3.5-flash-lite": 1.43,
+        "gemini/gemini-3.1-flash-lite": 1.32,
+        "groq/qwen/qwen3.8-27b": 1.34,
+        "groq/openai/gpt-oss-20b": 1.25,
+        "groq/openai/gpt-oss-120b": 1.48
+      },
+      "weight_version": "dyn_n146_min5"
+    },
+    "adaptive_base": {
+      "fit_observations": 146,
+      "selection": {
+        "candidates": 3,
+        "best_validation_accuracy": 0.9459,
+        "one_se": 0.0372,
+        "selected": {
+          "alpha": 1.0,
+          "beta": 0.0,
+          "gamma": 0.0
+        }
+      },
+      "domain_source": "classifier",
+      "domain_known_share": 0.6781,
+      "confidence_reports": 0,
+      "weight_version": "adaptive_base_n146"
+    },
+    "domain": {
+      "fit_observations": 146,
+      "selection": {
+        "candidates": 3,
+        "best_validation_accuracy": 0.9459,
+        "one_se": 0.0372,
+        "selected": {
+          "alpha": 1.0,
+          "beta": 0.0,
+          "gamma": 0.0
+        }
+      },
+      "domain_source": "classifier",
+      "domain_known_share": 0.6781,
+      "confidence_reports": 0,
+      "weight_version": "domain_n146"
+    },
+    "confidence": {
+      "fit_observations": 146,
+      "selection": {
+        "candidates": 6,
+        "best_validation_accuracy": 0.9459,
+        "one_se": 0.0372,
+        "selected": {
+          "alpha": 1.0,
+          "beta": 0.5,
+          "gamma": 0.0
+        }
+      },
+      "domain_source": "classifier",
+      "domain_known_share": 0.6781,
+      "confidence_reports": 0,
+      "weight_version": "confidence_n146"
+    },
+    "complementarity": {
+      "fit_observations": 146,
+      "selection": {
+        "candidates": 9,
+        "best_validation_accuracy": 0.9459,
+        "one_se": 0.0372,
+        "selected": {
+          "alpha": 1.0,
+          "beta": 0.0,
+          "gamma": 0.5
+        }
+      },
+      "domain_source": "classifier",
+      "domain_known_share": 0.6781,
+      "confidence_reports": 0,
+      "weight_version": "complementarity_n146"
+    },
+    "adaptive": {
+      "fit_observations": 146,
+      "selection": {
+        "candidates": 18,
+        "best_validation_accuracy": 0.9459,
+        "one_se": 0.0372,
+        "selected": {
+          "alpha": 1.0,
+          "beta": 0.5,
+          "gamma": 0.5
+        }
+      },
+      "domain_source": "classifier",
+      "domain_known_share": 0.6781,
+      "confidence_reports": 0,
+      "weight_version": "adaptive_n146"
+    }
+  }
+}

@@ -5,6 +5,7 @@ from autoquiz.providers.base import ChatProvider, GenerateRequest
 
 class CohereProvider(ChatProvider):
     timeout = 25.0
+    supports_stream = False  # Cohere's event format differs
 
     def build_body(self, request: GenerateRequest) -> dict[str, Any]:
         messages = []
@@ -22,10 +23,15 @@ class CohereProvider(ChatProvider):
         text = "".join(b.get("text", "") for b in blocks if b.get("type", "text") == "text")
         return text, data.get("finish_reason") == "MAX_TOKENS"
 
+    def usage_object(self, data: dict[str, Any]) -> Any:
+        """v2 reference: `usage` with `billed_units` and `tokens`. The older chat guide still shows the same two inside `meta`."""
+        return data.get("usage") or data.get("meta")
+
     def extract_usage(self, data: dict[str, Any]) -> tuple[int | None, int | None]:
-        tokens = ((data.get("usage") or {}).get("tokens")) or {}
+        """Processed tokens (`tokens`), not billed units: billed units are kept apart in provider_usage."""
+        usage = self.usage_object(data)
+        tokens = usage.get("tokens") if isinstance(usage, dict) else None
         if not isinstance(tokens, dict):
             return None, None
-        inp = tokens.get("input_tokens")
-        out = tokens.get("output_tokens")
-        return (int(inp) if isinstance(inp, int) else None, int(out) if isinstance(out, int) else None)
+        inp, out = tokens.get("input_tokens"), tokens.get("output_tokens")
+        return (inp if isinstance(inp, int) else None, out if isinstance(out, int) else None)
