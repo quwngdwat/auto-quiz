@@ -45,6 +45,7 @@ def test_metrics_history_and_grading(llm):
     app = make_app()
     assert app.mark(True) is False
     app.solve_once()
+    app.flush_post()
     assert any(r.get("ok") for r in app.metrics.data.values())
     assert app.history.read()[-1]["final"] == "3) Tokyo"
     assert app.mark(False) is True
@@ -144,6 +145,7 @@ def test_tie_vote_warns_and_is_not_cached(llm):
 def test_mark_when_history_disabled(llm):
     app = make_app()
     app.solve_once()
+    app.flush_post()
     before = len(app.history.read())
     app.history.enabled = False
     assert app.mark(True) is False
@@ -337,6 +339,7 @@ def test_phash_cache_hits_beyond_ttl_and_invalidates_on_wrong(llm):
     app.has_ocr, app.ocr_reader = True, lambda im: texts[id(im)]  # pHash hits need an OCR proof of the same text
     app.capture = lambda _r: cur_img[0]
     app.solve_once()
+    app.flush_post()
     calls_after_first = len(llm)
     assert calls_after_first > 0
 

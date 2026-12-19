@@ -1,15 +1,18 @@
 """Fast local OCR triage: is this plain multiple-choice text a text-only LLM can answer without the picture?"""
 
 import asyncio
+import logging
 import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from PIL import Image, ImageOps, ImageStat
+from PIL import Image
 
 from autoquiz.capture import ocr
 from autoquiz.core.config import ocr_budget
+
+_LOG = logging.getLogger("autoquiz.triage")
 
 OPTION_RE = re.compile(r"(?i)(?:^|\s|\n)(?:[A-D1-4][\.\)]\s+)")
 # Tesseract often drops the space after the label ("A.4"): also accept labels that start a line.
@@ -52,18 +55,8 @@ def classify_text(text: str) -> str:
 
 
 def _tesseract_read(img: Image.Image, timeout: float) -> str:
-    """Tesseract wants dark text on a light page: invert dark themes (anti-aliasing is kept, no thresholding)."""
-    global _lang
-    gray = img.convert("L")
-    if ImageStat.Stat(gray).mean[0] < 110:
-        gray = ImageOps.invert(gray)
-    try:
-        return ocr.pytesseract.image_to_string(gray, lang=_lang, config="--psm 6", timeout=timeout)
-    except ocr.pytesseract.TesseractError:
-        if _lang == "eng":
-            raise
-        _lang = "eng"
-        return ocr.pytesseract.image_to_string(gray, lang=_lang, config="--psm 6", timeout=timeout)
+    """Shared OCR reader (dark-theme inversion + --psm 6) matching capture.ocr.ocr_fallback."""
+    return ocr.tesseract_read(img, timeout=timeout)
 
 
 async def run_fast_ocr_triage(
@@ -72,7 +65,7 @@ async def run_fast_ocr_triage(
     reader: Callable[[Image.Image], str] | None = None,
     budget: float | None = None,
 ) -> TriageResult:
-    """Never raises and never takes longer than `budget` seconds (default 0.08).
+    """Never raises and never takes longer than `budget` seconds (default `ocr_budget()`).
     A missing Tesseract, a memory error or a timeout all mean is_fast_path=False.
     shortcut: asyncio cannot stop a thread, so a custom `reader` keeps running after a timeout;
     the built-in one is killed by pytesseract's own timeout."""
@@ -84,13 +77,19 @@ async def run_fast_ocr_triage(
 
     if reader is None:
         if not ocr.HAS_OCR:
+            _LOG.info("triage skipped: ocr unavailable")
             return TriageResult(False, "", elapsed(), "ocr unavailable")
         reader = lambda im: _tesseract_read(im, budget)  # noqa: E731
     try:
         text = await asyncio.wait_for(asyncio.to_thread(reader, img), budget)
     except asyncio.TimeoutError:  # a distinct class before Python 3.11
+        _LOG.info("triage skipped: ocr timeout (budget=%.0fms)", budget * 1000)
         return TriageResult(False, "", elapsed(), "ocr timeout")
     except Exception as e:  # TesseractNotFoundError, MemoryError, a killed process...: all mean "use vision"
-        return TriageResult(False, "", elapsed(), f"ocr error: {type(e).__name__}")
+        reason = f"ocr error: {type(e).__name__}"
+        _LOG.info("triage skipped: %s", reason)
+        return TriageResult(False, "", elapsed(), reason)
     reason = classify_text(text or "")
+    if reason:
+        _LOG.info("triage rejected: %s (%.0fms)", reason, elapsed())
     return TriageResult(not reason, (text or "").strip(), elapsed(), reason)

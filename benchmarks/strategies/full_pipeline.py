@@ -133,7 +133,10 @@ class FullPipelineStrategy(BenchmarkStrategy):
 
             t0 = time.monotonic()
             solver.running.set()
-            solver.solve_once()
+            try:
+                solver.solve_once()
+            finally:
+                solver.close()
             wall_s = round(max(time.monotonic() - t0, max((r.latency_s for r in records), default=0.0)), 4)
 
         while not events.empty():

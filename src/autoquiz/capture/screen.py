@@ -9,6 +9,50 @@ from autoquiz.image_utils import encode_jpeg
 
 _MSS_LOCAL = threading.local()
 _DPI_READY = False
+WDA_NONE = 0x0
+WDA_EXCLUDEFROMCAPTURE = 0x11  # Windows 10 2004+ (build >= 19041)
+WIN10_2004_BUILD = 19041
+
+
+def supports_exclude_from_capture(platform: str | None = None, build: int | None = None) -> bool:
+    """True when this OS supports SetWindowDisplayAffinity(..., WDA_EXCLUDEFROMCAPTURE)."""
+    plat = sys.platform if platform is None else platform
+    if plat != "win32":
+        return False
+    if build is None:
+        winver = getattr(sys, "getwindowsversion", None)
+        if not callable(winver):
+            return False
+        try:
+            build = int(winver().build)
+        except Exception:
+            return False
+    return build >= WIN10_2004_BUILD
+
+
+def set_window_exclude_from_capture(
+    hwnd: int,
+    enabled: bool = True,
+    *,
+    user32: object | None = None,
+    platform: str | None = None,
+    build: int | None = None,
+) -> bool:
+    """Apply or clear WDA_EXCLUDEFROMCAPTURE on a window handle. Never raises; False triggers caller fallback."""
+    if not hwnd or not supports_exclude_from_capture(platform=platform, build=build):
+        return False
+    try:
+        api = user32
+        if api is None:
+            windll = getattr(ctypes, "windll", None)
+            api = getattr(windll, "user32", None) if windll is not None else None
+        fn = getattr(api, "SetWindowDisplayAffinity", None)
+        if not callable(fn):
+            return False
+        affinity = WDA_EXCLUDEFROMCAPTURE if enabled else WDA_NONE
+        return bool(fn(int(hwnd), affinity))
+    except Exception:
+        return False
 
 
 def enable_dpi_awareness() -> bool:

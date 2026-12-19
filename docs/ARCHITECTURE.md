@@ -17,8 +17,18 @@ ui  ->  engine  ->  providers
 | `ui` | Tkinter only; talks to `Solver` through a queue of `(kind, value)` events |
 
 Top-level modules next to the packages (Fastest-mode hybrid pipeline): `image_utils.py` (in-memory JPEG, max 720 px),
-`triage.py` (local OCR, never raises, 80 ms budget), `pipeline.py` (`execute_hybrid_pipeline`: async race, first valid JSON
-wins, the rest is cancelled). `engine/pipeline.py` calls it from `Solver` when `hybrid=True` and falls back to its own race.
+`triage.py` (local OCR, never raises, `AUTOQUIZ_OCR_BUDGET` default 0.45 s), `pipeline.py` (`execute_hybrid_pipeline`:
+no 80 ms OCR cliff — vision joins after `AUTOQUIZ_OCR_HEAD_START` (0.08 s) while OCR finishes, backup fast target on
+failure/429, early stream stop when `"answer"` closes, `qwen/qwen3.8-27b` excluded from the fast race by default).
+`engine/pipeline.py` calls it from `Solver` when `hybrid=True` and falls back to its own race.
+
+## Latency program (LAT-0..LAT-5)
+- `engine/timing.py`: per-turn numeric `Timeline` (`time.perf_counter()`), logged to `autoquiz.timing`, stored in history (`rec["timing"]`), and aggregated into `Metrics.latency_samples` (bounded 200 samples/model, p50/p95).
+- `engine/routing.py`: domain-aware effort (`effort_for_question`) and latency-based target ranking (`rank_targets_by_latency`) for fast/prelim paths only; Accurate/Max final voting keeps its default effort and rules.
+- Non-blocking `_publish`: pushes answer/status/sound to the UI queue before running `history.append`, `metrics.save()`, and pHash proof on a single background worker (`_post_pool`, flushed on `Solver.close()`).
+- Accurate mode runs a parallel preliminary OCR -> fast text voter (`_run_prelim` -> `("prelim", ans)` / `("prelim_changed", True)`); preliminary answers are never cached or written to `history.answers`.
+- Connection keep-warm: `registry.warm_allowed_providers` sends content-free `HEAD` requests only to allowed providers with keys every ~25 s and on hotkey press, stopping immediately on `Solver.close()`.
+- See `docs/LATENCY_BASELINE.md`, `docs/LATENCY_REPORT.md`, and `benchmarks/latency_live.py`.
 
 Rules: the UI never requests an answer from a provider directly (it only pings and warms them up, with no
 content); storage imports nothing from the UI or engine; voting compares model *names* and holds no protocol code.

@@ -2,6 +2,8 @@
 
 import asyncio
 import hashlib
+import inspect
+import logging
 import queue
 import re
 import threading
@@ -19,27 +21,34 @@ from autoquiz.core.config import (
     ALL_TARGETS,
     BACKUP,
     FAST_DEADLINE,
+    FAST_TEXT_TARGETS,
     HARD_DEADLINE,
     MODELS,
     MODES,
     STRICT_DEADLINE,
     STRONG,
     WEIGHTS,
+    async_publish,
+    domain_effort,
     endpoint_origin,
+    fast_effort,
     fast_timeout,
     is_local_endpoint,
     ollama_base,
     phash_ttl,
+    prelim_enabled,
 )
 from autoquiz.core.exceptions import Cancelled, RateLimited
 from autoquiz.core.logger import redact
 from autoquiz.engine.judge import pick_judge
 from autoquiz.engine.normalization import OPTION_RE, parse_options, resolve_answer, valid_answer, vote_key
-from autoquiz.engine.prompts import TEXT_PROMPT_HEAD, TRANSCRIBE_PROMPT, VISION_PROMPT
+from autoquiz.engine.prompts import FAST_TEXT_PROMPT, TEXT_PROMPT_HEAD, TRANSCRIBE_PROMPT, VISION_PROMPT
+from autoquiz.engine.routing import effort_for_question, rank_targets_by_latency
 from autoquiz.engine.stats import load_dynamic_weights
+from autoquiz.engine.timing import Timeline
 from autoquiz.engine.transcription import is_doubtful, transcribe
 from autoquiz.engine.voting import confidence_score, early_stop, tally, wt
-from autoquiz.pipeline import execute_hybrid_pipeline, run_sync
+from autoquiz.pipeline import execute_hybrid_pipeline, parse_json_answer, run_sync
 from autoquiz.providers.ollama_models import ollama_kind, ollama_models, ollama_rank
 from autoquiz.providers.registry import call_llm
 from autoquiz.storage.cache import PerceptualCache, Proof, TTLCache, compute_phash, semantic_fingerprint, thumbnail
@@ -47,15 +56,19 @@ from autoquiz.storage.history_store import HistoryStore
 from autoquiz.storage.metrics import Metrics
 from autoquiz.triage import TriageResult, classify_text, mentions_visual, run_fast_ocr_triage
 
-PROMPT_VERSION = hashlib.sha256((VISION_PROMPT + TEXT_PROMPT_HEAD + TRANSCRIBE_PROMPT).encode()).hexdigest()[:12]
+PROMPT_VERSION = hashlib.sha256((VISION_PROMPT + TEXT_PROMPT_HEAD + TRANSCRIBE_PROMPT + FAST_TEXT_PROMPT).encode()).hexdigest()[:12]
+_TIMING_LOG = logging.getLogger("autoquiz.timing")
 
 
-def iter_done(jobs, timeout):
-    """Yield finished futures, plus None about every 0.2s so the caller can check stop conditions."""
+def iter_done(jobs, timeout, tick: float | None = 0.2, next_wakeup: Callable[[float], float] | None = None):
+    """Yield finished futures, plus None whenever the wakeup interval expires so the caller can check stop conditions.
+    When `next_wakeup(remaining)` is given, it computes the exact wait instead of polling at a fixed tick."""
     end = time.time() + timeout
     waiting = set(jobs)
     while waiting and time.time() < end:
-        done, waiting = wait(waiting, timeout=0.2, return_when=FIRST_COMPLETED)
+        remaining = max(0.0, end - time.time())
+        wait_s = max(0.0, min(remaining, next_wakeup(remaining))) if next_wakeup is not None else min(remaining, tick or remaining)
+        done, waiting = wait(waiting, timeout=wait_s, return_when=FIRST_COMPLETED)
         yield from done
         yield None
 
@@ -119,6 +132,7 @@ class Solver:
         self.preferred_local = preferred_local
         self.hybrid = hybrid  # Fastest mode: OCR triage + async race first, the classic race as fallback
         self.running = threading.Event()
+        self._closed = threading.Event()
         self.cooldown: dict[str, float] = {}
         self.opts: dict = {}
         self.last: dict[str, Any] | None = None
@@ -134,6 +148,20 @@ class Solver:
         self._secrets: tuple[str, ...] = ()
         self._pool: ThreadPoolExecutor | None = None
         self._pool_lock = threading.Lock()
+        self._post_pool: ThreadPoolExecutor | None = None
+        self._post_lock = threading.Lock()
+        self._post_futures: list[Any] = []
+        self._timeline: Timeline | None = None
+        self._llm_first_byte = self._supports_kwarg(self.llm, "on_first_byte")
+        self._llm_effort = self._supports_kwarg(self.llm, "effort")
+
+    @staticmethod
+    def _supports_kwarg(fn: Any, name: str) -> bool:
+        try:
+            params = inspect.signature(fn).parameters.values()
+        except (TypeError, ValueError):
+            return False
+        return any(p.kind is inspect.Parameter.VAR_KEYWORD or p.name == name for p in params)
 
     def _get_pool(self, min_workers: int = 12) -> ThreadPoolExecutor:
         with self._pool_lock:
@@ -141,8 +169,28 @@ class Solver:
                 self._pool = ThreadPoolExecutor(max_workers=max(12, min_workers), thread_name_prefix="autoquiz")
             return self._pool
 
+    def _get_post_pool(self) -> ThreadPoolExecutor:
+        with self._post_lock:
+            if self._post_pool is None:
+                self._post_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="autoquiz-post")
+            return self._post_pool
+
+    def flush_post(self, timeout: float = 5.0) -> None:
+        """Wait for queued post-answer persistence / pHash proof jobs to finish."""
+        with self._post_lock:
+            futs = [f for f in self._post_futures if not f.done()]
+            self._post_futures.clear()
+        if futs:
+            wait(futs, timeout=timeout)
+
     def close(self) -> None:
+        self._closed.set()
         self.running.clear()
+        self.flush_post(timeout=5.0)
+        with self._post_lock:
+            post_pool, self._post_pool = self._post_pool, None
+        if post_pool is not None:
+            post_pool.shutdown(wait=False)
         with self._pool_lock:
             pool, self._pool = self._pool, None
         if pool is not None:
@@ -155,7 +203,19 @@ class Solver:
         self.metrics.add(name, event)
 
     def _call(
-        self, provider, key, model, messages, raw=False, min_timeout=0, max_timeout=None, max_retries=None, json_reply=False, stop=None, on_delta=None
+        self,
+        provider,
+        key,
+        model,
+        messages,
+        raw=False,
+        min_timeout=0,
+        max_timeout=None,
+        max_retries=None,
+        json_reply=False,
+        stop=None,
+        on_delta=None,
+        effort=None,
     ):
         name = f"{provider}/{model}"
         self._secrets = tuple(dict.fromkeys((*self._secrets, key))) if len(key) >= 8 else self._secrets
@@ -169,12 +229,27 @@ class Solver:
         }
         if json_reply:
             kw["json_reply"] = True
+        tl = self._timeline
         if on_delta is not None:
-            kw["on_delta"] = on_delta
+            if tl is not None:
+
+                def _timed_delta(text, _cb=on_delta, _tl=tl, _name=name):
+                    _tl.mark_first_delta(_name)
+                    _cb(text)
+
+                kw["on_delta"] = _timed_delta
+            else:
+                kw["on_delta"] = on_delta
+        if tl is not None and self._llm_first_byte:
+            kw["on_first_byte"] = lambda header_ms, _tl=tl, _name=name: _tl.mark_first_byte(_name, header_ms)
         if max_timeout is not None:
             kw["max_timeout"] = max_timeout
         if max_retries is not None:
             kw["max_retries"] = max_retries
+        if effort is not None and self._llm_effort:
+            kw["effort"] = effort
+        if tl is not None:
+            tl.mark_sent(name)
         try:
             result = self.llm(provider, key, model, messages, **kw)
         except Cancelled:
@@ -184,6 +259,9 @@ class Solver:
             raise
         self.metrics.add(name, "ok")
         self.metrics.add(name, "seconds", result[2])
+        self.metrics.record_latency(name, result[2] * 1000.0)
+        if tl is not None:
+            tl.mark_model_done(name, result[2] * 1000.0)
         return result
 
     def run(self, loop=False, delay=1.5):
@@ -260,13 +338,21 @@ class Solver:
                 self.log(f"OCR failed ({type(e).__name__}); answering without local OCR text.")
                 text = ""
             self._ocr_read = (img, text)
+            if self._timeline is not None:
+                self._timeline.mark("ocr_done")
             return text
 
     async def _triage(self, img) -> TriageResult:
         """Fast OCR triage, unless this Solver has OCR turned off (then the race simply uses vision)."""
         if not self.has_ocr:
             return TriageResult(False, "", 0.0, "ocr disabled")
-        return await run_fast_ocr_triage(img)
+        res = await run_fast_ocr_triage(img)
+        if res.text:
+            with self._ocr_lock:
+                self._ocr_read = (img, res.text)
+        if self._timeline is not None:
+            self._timeline.mark("ocr_done")
+        return res
 
     def _verify_screen(self, img) -> Proof | None:
         """Proof that this screenshot is the question the OCR read, or None (= cache miss).
@@ -283,6 +369,7 @@ class Solver:
         if found is None:
             return False
         self._bank_id, answer, sim = found
+        tl = self._timeline
         self.last = {
             "t": time.strftime("%Y-%m-%d %H:%M:%S"),
             "secs": 0,
@@ -291,11 +378,19 @@ class Solver:
             "answers": {"question bank": answer},
             "latency": {},
         }
+        if tl is not None:
+            tl.note = "bank"
+            tl.mark("first_answer_shown")
+            tl.mark("final_shown")
         self.q.put(("answer", answer))
         self.q.put(("confidence", None))
         self.q.put(("status", f"Done. From your question bank ({sim * 100:.1f}% similar)"))
         if o["sound"]:
             self.sound("ok")
+        if tl is not None:
+            tl.mark("publish_done")
+            self.last["timing"] = tl.to_dict()
+            _TIMING_LOG.info(tl.summary_line())
         return True
 
     def ollama_permitted(self) -> bool:
@@ -508,7 +603,18 @@ class Solver:
         pending = set(fut_name.values())
         raw, lat = {}, {}
         limit = deadline if strict or not has_local else 60
-        for fut in iter_done(list(fut_name), limit):
+
+        def _next_wakeup(remaining: float) -> float:
+            elapsed = time.time() - t_run
+            # Wake at the next stop-condition boundary (slow=6s, transcript=12s, deadline), capped at 0.15s
+            # so pressing Stop interrupts a running solve promptly.
+            next_due = min(remaining, 0.15)
+            for mark_s in (6.0, 12.0, deadline):
+                if mark_s > elapsed:
+                    next_due = min(next_due, mark_s - elapsed)
+            return max(0.05, next_due)
+
+        for fut in iter_done(list(fut_name), limit, next_wakeup=_next_wakeup):
             if not self.running.is_set():
                 break
             if fut is None:  # periodic tick
@@ -655,6 +761,8 @@ class Solver:
                 if shown and shown[0] != name:
                     return
                 shown[:] = [name]
+            if self._timeline is not None:
+                self._timeline.mark("first_answer_shown")
             self.q.put(("answer", f"{answer} …"))
             self.q.put(("status", f"Streaming from {name}..."))
 
@@ -669,11 +777,16 @@ class Solver:
                     cooldown=self.cooldown,
                     local=self.ollama_target(),
                     on_partial=on_partial,
+                    metrics_data=self.metrics.data,
                 )
             )
         except Exception as e:
             self.log(f"[hybrid error] {e}")
             return False
+        if res.triage_text:
+            with self._ocr_lock:
+                if self._ocr_read is None or self._ocr_read[0] is not img:
+                    self._ocr_read = (img, res.triage_text)
         for err in res.errors.values():
             if isinstance(err, RateLimited):
                 self.cooldown[err.name] = time.time() + err.wait
@@ -691,6 +804,8 @@ class Solver:
             "latency": {res.provider: round(res.latency_ms / 1000, 2)},
             "confidence": conf,
         }
+        if self._timeline is not None:
+            self._timeline.note = res.path or "hybrid"
         self._publish(
             rec,
             res.answer,
@@ -704,31 +819,122 @@ class Solver:
         )
         return True
 
-    def _publish(self, rec, winner, conf, note, cache_key, cache_it, phash_scope=None, img_phash=None, cache_phash=False):
-        self.history.append(rec)
-        self.metrics.save()
+    def _run_prelim(self, img, keys, deadline, prelim_state: dict[str, Any], tl: Timeline | None) -> None:
+        """Parallel fast voter for Accurate mode: OCR -> fast text LLM -> ("prelim", answer).
+        Never writes to cache, phash_cache, bank, or history.answers."""
+        if not self.has_ocr or not self.running.is_set():
+            return
+        now = time.time()
+        candidates = [t for t in FAST_TEXT_TARGETS if keys.get(t[0]) and self.cooldown.get(f"{t[0]}/{t[1]}", 0) <= now]
+        ranked = rank_targets_by_latency(candidates, self.metrics.data)
+        target = ranked[0] if ranked else None
+        if target is None:
+            return
+        text = self._screen_text(img)
+        if not text or classify_text(text) != "" or not self.running.is_set():
+            return
+        prov, model, _kind = target
+        req_effort = effort_for_question(text, fast_effort()) if domain_effort() else fast_effort()
+        try:
+            _name, reply, _dt = self._call(
+                prov,
+                keys[prov],
+                model,
+                [{"role": "user", "content": f"{FAST_TEXT_PROMPT}\n\n{text}"}],
+                json_reply=True,
+                max_retries=0,
+                max_timeout=min(5.0, deadline),
+                effort=req_effort,
+            )
+        except RateLimited as e:
+            self.cooldown[e.name] = time.time() + e.wait
+            return
+        except Exception:
+            return
+        parsed = parse_json_answer(reply)
+        if parsed is None or not self.running.is_set():
+            return
+        ans, _expl = parsed
+        with prelim_state["lock"]:
+            if prelim_state["done"]:
+                return
+            prelim_state["answer"] = ans
+            prelim_state["provider"] = f"{prov}/{model}"
+        if tl is not None:
+            tl.mark("first_answer_shown")
+        self.q.put(("prelim", ans))
+        self.q.put(("status", f"Preliminary ({prov}/{model}), verifying..."))
+
+    def _publish(
+        self,
+        rec,
+        winner,
+        conf,
+        note,
+        cache_key,
+        cache_it,
+        phash_scope=None,
+        img_phash=None,
+        cache_phash=False,
+        prelim_answer: str | None = None,
+    ):
+        tl = self._timeline
+        if tl is not None:
+            if not tl.note:
+                tl.note = "race" if self.opts.get("mode") == MODES[0] else ("strict" if self.opts.get("mode") == MODES[2] else "accurate")
+            tl.mark("first_answer_shown")
+            tl.mark("final_shown")
+            rec["timing"] = tl.to_dict()
         self.last = rec
         self._loop_key = cache_key
         if cache_it:
             self._cache_op("Cache store", self.cache.put, cache_key, {"note": note, "rec": rec})
+        prelim_key = vote_key(prelim_answer or "", {})
+        if prelim_key.upper() in ("A", "B", "C", "D", "E", "F"):
+            prelim_key = str("ABCDEF".index(prelim_key.upper()) + 1)
+        prelim_changed = bool(prelim_answer) and prelim_key != vote_key(winner, {})
+        # Push answer/status/sound to the UI queue FIRST so disk I/O (fsync) and pHash OCR never block display.
         self.q.put(("answer", winner))
+        if prelim_changed:
+            self.q.put(("prelim_changed", True))
         self.q.put(("confidence", conf))
-        self.q.put(("status", "Done." + note))
+        status_msg = "Done." + note + (f" · changed from preliminary ({prelim_answer})" if prelim_changed else "")
+        self.q.put(("status", status_msg))
         if self.opts["sound"]:
-            self.sound("ok")
-        if cache_phash and phash_scope is not None and img_phash is not None and self._last_img is not None:
-            # after the answer is shown: the OCR proof costs 100+ ms and an unprovable screen is simply not cached
-            proof = self._verify_screen(self._last_img)
-            self._phash_entry_id = self._cache_op(
-                "Perceptual cache store", self.phash_cache.put, phash_scope, img_phash, {"note": note, "rec": rec}, proof
-            )
+            self.sound("change" if prelim_changed else "ok")
+        last_img = self._last_img
+
+        def _post_work() -> None:
+            self.history.append(rec)
+            self.metrics.save()
+            if cache_phash and phash_scope is not None and img_phash is not None and last_img is not None:
+                # after the answer is shown: the OCR proof costs 100+ ms and an unprovable screen is simply not cached
+                proof = self._verify_screen(last_img)
+                self._phash_entry_id = self._cache_op(
+                    "Perceptual cache store", self.phash_cache.put, phash_scope, img_phash, {"note": note, "rec": rec}, proof
+                )
+            if tl is not None:
+                tl.mark("publish_done")
+                rec["timing"] = tl.to_dict()
+                _TIMING_LOG.info(tl.summary_line())
+
+        if async_publish():
+            fut = self._get_post_pool().submit(_post_work)
+            with self._post_lock:
+                self._post_futures = [f for f in self._post_futures if not f.done()]
+                self._post_futures.append(fut)
+        else:
+            _post_work()
 
     def solve_once(self, skip_if_unchanged=False):
+        tl = Timeline()
+        self._timeline = tl
         o = self.opts
         allowed = o.get("allowed")
         keys = {p: (v if p == "ollama" or allowed is None or p in allowed else "") for p, v in o["keys"].items()}
         race, strict = o["mode"] == MODES[0], o["mode"] == MODES[2]
         img = self.capture(o["region"])
+        tl.mark("capture_done")
 
         phash_scope = (o["model"], PROMPT_VERSION, tuple(sorted(p for p, v in keys.items() if v)))
         cache_key = (hashlib.sha256(img.tobytes()).hexdigest(), img.size, *phash_scope)
@@ -740,6 +946,7 @@ class Solver:
 
         hit = None if strict else self._cache_op("Cache lookup", self.cache.get, cache_key)
         hit_suffix = " · from cache (same screen)"
+        hit_kind = "cache"
         img_phash = None
         if not strict and hit is None:
             img_phash = compute_phash(img)
@@ -747,9 +954,14 @@ class Solver:
             if phit is not None:
                 entry_id, hit, sim = phit
                 self._phash_entry_id = entry_id
+                hit_kind = "phash"
                 hit_suffix = f" · from pHash cache ({sim * 100:.1f}% similar, text verified)"
+        tl.mark("cache_checked")
         if hit:
+            tl.note = hit_kind
             self._loop_key = cache_key
+            tl.mark("first_answer_shown")
+            tl.mark("final_shown")
             self.q.put(("answer", hit["rec"]["final"]))
             self.q.put(("confidence", hit["rec"].get("confidence")))
             self.q.put(("status", "Done." + hit["note"] + hit_suffix))
@@ -758,6 +970,9 @@ class Solver:
                 self.metrics.add(name, "cache_hit")
             if o["sound"]:
                 self.sound("ok")
+            tl.mark("publish_done")
+            self.last["timing"] = tl.to_dict()
+            _TIMING_LOG.info(tl.summary_line())
             return
 
         self._last_img, self._bank_id = img, None
@@ -802,7 +1017,13 @@ class Solver:
         ):
             return
 
-        pool = self._get_pool(len(usable) + 1)
+        pool = self._get_pool(len(usable) + 2)
+        prelim_state: dict[str, Any] = {"lock": threading.Lock(), "done": False, "answer": None, "provider": ""}
+        prelim_fut = (
+            pool.submit(self._run_prelim, img, keys, deadline, prelim_state, tl)
+            if (not race and not strict and self.has_ocr and prelim_enabled())
+            else None
+        )
         fut_name, tx_future, image_url, readers, texts, cloud_vision = self._submit_requests(
             pool,
             usable,
@@ -823,6 +1044,11 @@ class Solver:
             any(t[0] == "ollama" for t in usable),
             t_run,
         )
+        with prelim_state["lock"]:
+            prelim_state["done"] = True
+            prelim_ans = prelim_state["answer"]
+        if prelim_fut is not None:
+            prelim_fut.cancel()
         for f in fut_name:
             f.cancel()
         if tx_future is not None:
@@ -897,6 +1123,7 @@ class Solver:
             phash_scope=phash_scope,
             img_phash=img_phash,
             cache_phash=not strict and not doubtful and not tied and (agree >= 2 or race),
+            prelim_answer=prelim_ans,
         )
 
     async def capture_async(self, region=None):

@@ -62,6 +62,8 @@ class GenerateRequest:
     json_reply: bool = False  # True: return the model's JSON text unparsed (reasoning stays on, unlike raw)
     on_delta: Callable[[str], None] | None = None  # streams: called with the reply so far, from the provider thread
     before_send: Callable[[], None] | None = None  # called before EVERY real HTTP request (retries too); raising stops it from being sent
+    on_first_byte: Callable[[float], None] | None = None  # called with HttpAttempt.latency_ms when response headers arrive
+    effort: str | None = None  # None = leave default reasoning_effort/max_tokens untouched
 
 
 PARAMETER_FALLBACK = "http_400_parameter_fallback"  # HTTP 400 answered by re-sending the request without the rejected parameter
@@ -183,6 +185,10 @@ class ChatProvider(AIProvider):
             body["max_tokens"] = 3000
             if "reasoning_effort" in body:
                 body["reasoning_effort"] = "low"
+        if request.effort is not None and "reasoning_effort" in body:
+            body["reasoning_effort"] = request.effort
+            if request.effort in ("none", "minimal", "low"):
+                body["max_tokens"] = min(body["max_tokens"], 512)
         return body
 
     def endpoint(self) -> str:
@@ -397,6 +403,8 @@ class ChatProvider(AIProvider):
                 attempts[-1] = replace(attempts[-1], retry_reason=PARAMETER_FALLBACK)
             response = self._post(request, name, body, attempts)
         error = self.status_error(name, request.model, response)
+        if request.on_first_byte and attempts:
+            request.on_first_byte(attempts[-1].latency_ms)
         if error:
             raise error
         if response.status_code != 200:

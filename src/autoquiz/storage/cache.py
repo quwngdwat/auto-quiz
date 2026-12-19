@@ -18,7 +18,7 @@ PHASH_SIZE = 16  # 16x16 low-frequency DCT = 256-bit perceptual hash
 PHASH_BITS = PHASH_SIZE * PHASH_SIZE
 PHASH_DCT_N = 64
 PHASH_SIMILARITY_THRESHOLD = 0.98
-CACHE_SCHEMA = 2  # bump when entries change meaning; entries of another schema are dropped, never interpreted
+CACHE_SCHEMA = 3  # bump when entries change meaning; entries of another schema are dropped, never interpreted
 MIN_QUESTION_CHARS = 20  # shorter OCR text cannot identify a question
 THUMB_SIZE = 16
 THUMB_MAX_CELL_DIFF = 16  # of 255: a mouse cursor changes one 16x16-grid cell by about 8

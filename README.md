@@ -61,7 +61,8 @@ flowchart TD
 1. **Capture & Cache Check** — Sets window opacity to `0.0`, captures via `mss`, and checks the 10-minute in-memory cache (skipped in *Max accuracy* mode).
 2. **Parallel Vision & Transcription** — Queries vision models in parallel while the question, tables, and numbered options (`1)`–`4)`) are copied as text (twice, outside *Fastest* mode).
 3. **Text-Only Solvers** — `gpt-oss-120b`, `gpt-oss-20b`, and Cohere solve from the vision transcript, falling back to local **Tesseract-OCR** if transcription fails.
-4. **Weighted Voting & Early Stopping** — Normalizes answers only for comparison (preserving displayed formatting). In *Accurate* mode, stops early once the leader has **3** non-weak model agreements across **2+** providers or an unbeatable lead (waiting up to `6s` for `gpt-oss-120b`), and only if at least one model that saw the picture agrees.
+4. **Weighted Voting & Early Stopping** — Normalizes answers only for comparison (preserving displayed formatting). In *Accurate* mode, a fast OCR → text preliminary answer (`AUTOQUIZ_PRELIM_ENABLED=1`, never cached) can preview immediately while voting runs, alerting if the final answer differs. Early-stop finishes once the leader has **3** non-weak model agreements across **2+** providers or an unbeatable lead (waiting up to `6s` for `gpt-oss-120b`), and only if at least one model that saw the picture agrees.
+5. **Latency Instrumentation & Controls** — Every solve records numeric timing in history (`rec["timing"]`) and per-model p50/p95 in `Metrics` (logged via `autoquiz.timing`). See `docs/LATENCY_BASELINE.md`, `docs/LATENCY_REPORT.md`, and run `python -m benchmarks.latency_live --live --runs 2 --plan-only` to measure real provider TTFA/TTF and cold vs warm connections (no API calls until you confirm). New behavior is controlled via `AUTOQUIZ_*` environment variables (documented in `docs/LATENCY_REPORT.md`).
 
 ---
 

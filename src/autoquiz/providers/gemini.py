@@ -15,6 +15,11 @@ class GeminiProvider(ChatProvider):
         body["max_tokens"] = 4096
         if request.raw:
             body["reasoning_effort"] = "low" if self._minimal_rejected else "minimal"
+        if request.effort is not None:
+            eff = "low" if (request.effort == "minimal" and self._minimal_rejected) else request.effort
+            body["reasoning_effort"] = eff
+            if eff in ("none", "minimal", "low"):
+                body["max_tokens"] = min(body["max_tokens"], 512)
         return body
 
     def adjust_after_400(self, response: Any, body: dict[str, Any]) -> bool:

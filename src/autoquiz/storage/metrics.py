@@ -22,6 +22,7 @@ from autoquiz.storage.failures import WriteFailures
 
 FIELDS = ("ok", "fail", "timeout", "retry", "cache_hit", "seconds")
 SCHEMA_VERSION = 2
+MAX_LATENCY_SAMPLES = 200  # bounded FIFO ring per model so quiz_metrics.json stays compact
 
 
 @dataclass(frozen=True)
@@ -30,16 +31,44 @@ class Migration:
     from_version: int | None  # None: could not tell
     dropped: tuple[str, ...] = ()  # what was not usable, by name: reported, never silently lost
     problem: str = ""  # "" = a clean file; otherwise why the file as a whole is not clean
+    latency_samples: dict[str, list[float]] | None = None  # optional per-model ms samples (schema 2 extension)
 
 
 def _number(v: Any) -> bool:
     return isinstance(v, int | float) and not isinstance(v, bool)
 
 
+def _percentile(sorted_vals: list[float], pct: float) -> float:
+    if not sorted_vals:
+        return 0.0
+    if len(sorted_vals) == 1:
+        return sorted_vals[0]
+    k = (len(sorted_vals) - 1) * (pct / 100.0)
+    lo = int(k)
+    hi = min(lo + 1, len(sorted_vals) - 1)
+    frac = k - lo
+    return sorted_vals[lo] * (1.0 - frac) + sorted_vals[hi] * frac
+
+
+def _clean_samples(raw_samples: Any) -> tuple[dict[str, list[float]], list[str]]:
+    if not isinstance(raw_samples, dict):
+        return {}, ["latency_samples"]
+    out: dict[str, list[float]] = {}
+    dropped: list[str] = []
+    for name, vals in raw_samples.items():
+        if isinstance(vals, list) and all(_number(x) and x >= 0 for x in vals):
+            out[str(name)] = [float(x) for x in vals[-MAX_LATENCY_SAMPLES:]]
+        else:
+            dropped.append(f"latency_samples.{name}")
+    return out, dropped
+
+
 def migrate_metrics(raw: Any) -> Migration:
     """Pure: whatever json.load returned -> the usable counters plus what was dropped. A file written by a newer schema is not interpreted."""
     if not isinstance(raw, dict):
         return Migration({}, None, (), f"the file holds {type(raw).__name__}, not an object")
+    samples: dict[str, list[float]] | None = None
+    sample_dropped: list[str] = []
     if "schema_version" in raw:
         version = raw["schema_version"]
         if not isinstance(version, int) or isinstance(version, bool):
@@ -49,17 +78,23 @@ def migrate_metrics(raw: Any) -> Migration:
         models, v = raw.get("models"), version
         if not isinstance(models, dict):
             return Migration({}, v, (), "schema 2 file without a 'models' object")
+        if "latency_samples" in raw:
+            samples, sample_dropped = _clean_samples(raw["latency_samples"])
     else:
         models, v = raw, 1  # schema 1: the models were the whole file
     data: dict[str, dict[str, float]] = {}
-    dropped: list[str] = []
+    dropped: list[str] = list(sample_dropped)
     for name, row in models.items():
         if isinstance(row, dict) and all(isinstance(k, str) and _number(x) for k, x in row.items()):
             data[str(name)] = {k: x for k, x in row.items()}
         else:
             dropped.append(str(name))
     return Migration(
-        data, v, tuple(dropped), f"{len(dropped)} entr{'y' if len(dropped) == 1 else 'ies'} with invalid values were not usable" if dropped else ""
+        data,
+        v,
+        tuple(dropped),
+        f"{len(dropped)} entr{'y' if len(dropped) == 1 else 'ies'} with invalid values were not usable" if dropped else "",
+        latency_samples=samples,
     )
 
 
@@ -77,6 +112,7 @@ class Metrics:
         self._lock = threading.Lock()
         self.failures = WriteFailures("metrics")
         self.data: dict[str, dict[str, float]] = {}
+        self.latency_samples: dict[str, list[float]] = {}
         self.state = "missing"  # missing | ok | unreadable | corrupt | newer_schema
         self.can_save = True
         self.quarantined: str = ""  # path of the copy made of a damaged file
@@ -103,6 +139,7 @@ class Metrics:
             return
         m = migrate_metrics(raw)
         self.data = m.data
+        self.latency_samples = {k: list(v) for k, v in (m.latency_samples or {}).items()}
         self._already_loaded = set(m.data)
         if m.problem and m.from_version is not None and m.from_version > SCHEMA_VERSION:
             self.state, self.can_save = "newer_schema", False
@@ -128,6 +165,25 @@ class Metrics:
             row = self.data.setdefault(name, {})
             row[field] = row.get(field, 0) + value
 
+    def record_latency(self, name: str, ms: float) -> None:
+        """Append one model latency sample in milliseconds (bounded FIFO ring; numbers only)."""
+        if ms < 0:
+            return
+        with self._lock:
+            buf = self.latency_samples.setdefault(name, [])
+            buf.append(round(float(ms), 1))
+            if len(buf) > MAX_LATENCY_SAMPLES:
+                del buf[: len(buf) - MAX_LATENCY_SAMPLES]
+
+    def percentiles(self, name: str) -> tuple[float, float] | None:
+        """-> (p50_ms, p95_ms) for `name`, or None when no latency samples exist."""
+        with self._lock:
+            buf = self.latency_samples.get(name)
+            if not buf:
+                return None
+            ordered = sorted(buf)
+        return _percentile(ordered, 50.0), _percentile(ordered, 95.0)
+
     def save(self) -> bool:
         """True when the file on disk now holds the counters. False (reported through `failures`) otherwise; the old file is then untouched."""
         with self._lock:
@@ -139,7 +195,10 @@ class Metrics:
             try:
                 if self._default_path:
                     os.makedirs(os.path.dirname(self.path), exist_ok=True)
-                atomic_write_text(self.path, json.dumps({"schema_version": SCHEMA_VERSION, "models": self.data}))
+                payload: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "models": self.data}
+                if self.latency_samples:
+                    payload["latency_samples"] = self.latency_samples
+                atomic_write_text(self.path, json.dumps(payload))
             except OSError as e:
                 self.failures.fail(f"cannot save statistics ({os.path.basename(self.path)})", e)
                 return False
@@ -151,6 +210,7 @@ class Metrics:
         """Forget the counters and delete the file. True when no file is left; False (reported) when it could not be removed."""
         with self._lock:
             self.data = {}
+            self.latency_samples = {}
             try:
                 os.remove(self.path)
             except FileNotFoundError:
@@ -190,10 +250,14 @@ class Metrics:
     def report(self, prices: dict[str, float] | None = None) -> str:
         """prices: user-supplied cost per request by model; free tiers default to 0."""
         prices = prices or {}
-        out = [f"{'Model':<34}{'OK':>5}{'Fail':>5}{'T/O':>4}{'Retry':>6}{'Cache':>6}{'Avg s':>7}{'Cost':>8}"]
-        tot_ok = tot_fail = tot_cache = 0.0
-        tot_secs = 0.0
         with self._lock:
+            has_pct = bool(self.latency_samples)
+            header = f"{'Model':<34}{'OK':>5}{'Fail':>5}{'T/O':>4}{'Retry':>6}{'Cache':>6}{'Avg s':>7}{'Cost':>8}"
+            if has_pct:
+                header += f"{'p50':>8}{'p95':>8}"
+            out = [header]
+            tot_ok = tot_fail = tot_cache = 0.0
+            tot_secs = 0.0
             for name, r in sorted(self.data.items()):
                 ok, fail, cache = r.get("ok", 0), r.get("fail", 0), r.get("cache_hit", 0)
                 secs = r.get("seconds", 0)
@@ -203,7 +267,16 @@ class Metrics:
                 tot_fail += fail
                 tot_cache += cache
                 tot_secs += secs
-                out.append(f"{name:<34}{ok:>5g}{fail:>5g}{r.get('timeout', 0):>4g}{r.get('retry', 0):>6g}{cache:>6g}{avg:>7.2f}{cost:>8.4f}")
+                line = f"{name:<34}{ok:>5g}{fail:>5g}{r.get('timeout', 0):>4g}{r.get('retry', 0):>6g}{cache:>6g}{avg:>7.2f}{cost:>8.4f}"
+                if has_pct:
+                    buf = self.latency_samples.get(name)
+                    if buf:
+                        ordered = sorted(buf)
+                        p50, p95 = _percentile(ordered, 50.0) / 1000.0, _percentile(ordered, 95.0) / 1000.0
+                        line += f"{p50:>7.2f}s{p95:>7.2f}s"
+                    else:
+                        line += f"{'—':>8}{'—':>8}"
+                out.append(line)
         if len(out) <= 1:
             return "No requests recorded yet."
         reqs = tot_ok + tot_fail

@@ -11,7 +11,7 @@ from tkinter import messagebox, ttk
 import keyboard
 
 from autoquiz.capture.ocr import HAS_OCR, HAS_PYTESS
-from autoquiz.capture.screen import grab
+from autoquiz.capture.screen import grab, set_window_exclude_from_capture
 from autoquiz.core.config import (
     CAPTURE_MODES,
     CAPTURE_SETTLE_DELAY,
@@ -20,9 +20,11 @@ from autoquiz.core.config import (
     MODELS,
     MODES,
     PROVIDERS,
+    capture_exclude_self,
     classify_endpoint,
     endpoint_origin,
     ollama_base,
+    poll_interval_ms,
 )
 from autoquiz.core.logger import redact
 from autoquiz.core.sound import sfx
@@ -107,7 +109,7 @@ class App:
         if not self.secrets.secure:
             self.log("WARNING: no system credential store; API keys would be saved as plain text.")
         self._bind_hotkey(self.hotkey)
-        self.root.after(100, self._poll)
+        self.root.after(poll_interval_ms(self.solver.running.is_set()), self._poll)
         root.protocol("WM_DELETE_WINDOW", self._on_close)
         load_dynamic_weights(self.history.read())
         threading.Thread(target=self._ollama_init, daemon=True).start()
@@ -244,17 +246,18 @@ class App:
 
     def _warm_cloud(self, keys=None):
         """Warm up TLS/HTTP connections to allowed cloud providers; sends no content."""
+        closed = getattr(self.solver, "_closed", None)
+        if closed is not None and closed.is_set():
+            return
         allowed = self.allowed()
-        for provider in CLOUD_PROVIDERS:
-            has_key = keys.get(provider) if keys is not None else self.get_key(provider)
-            if provider in allowed and has_key:
-                registry.get(provider).health_check()
+        key_map = keys if keys is not None else {p: self.get_key(p) for p in CLOUD_PROVIDERS}
+        registry.warm_allowed_providers(allowed, key_map, providers=CLOUD_PROVIDERS, stop=closed)
 
     def _bg_refresh(self):
-        """Warm up connections to allowed providers (no content is sent) and watch local models."""
+        """Warm up connections to allowed providers (no content is sent) every ~25 s and watch local models."""
         self._warm_cloud()
-        while True:
-            time.sleep(20)
+        while not self.solver._closed.wait(25.0):
+            self._warm_cloud()
             t = self.solver.ollama_target(fresh=True)
             new_name = t[1] if t else None
             if new_name != self.ollama_name:
@@ -729,6 +732,11 @@ class App:
                     self.status.config(text=val)
                 elif kind == "answer":
                     self.set_answer(val)
+                elif kind == "prelim":
+                    self.set_answer(f"{val} (preliminary)")
+                elif kind == "prelim_changed":
+                    self._flash(0)
+                    self.root.after(180, lambda: self._flash(0))
                 elif kind == "confidence":
                     self.set_confidence(val)
                 elif kind == "keys":
@@ -742,7 +750,7 @@ class App:
             if self._tick % 3 == 0:
                 self.btn.config(text=f"{self._btn_label(True)}  {SPIN[(self._tick // 3) % 4]}")
 
-        self.root.after(100, self._poll)
+        self.root.after(poll_interval_ms(self.solver.running.is_set()), self._poll)
 
     def toggle(self):
         if self.selecting:
@@ -784,6 +792,12 @@ class App:
         }
         if self.solver.opts["sound"]:
             sfx("start")
+        # Overlap TLS keep-warm with hiding the window and screen capture (sends no content).
+        threading.Thread(
+            target=self._warm_cloud,
+            args=({p: keys[p] for p in CLOUD_PROVIDERS},),
+            daemon=True,
+        ).start()
         self.solver.running.set()
         self.btn.config(text=self._btn_label(True), bg=BRICK_RUN)
         self._worker = threading.Thread(target=self.solver.run, args=(self.loop_var.get(), delay), daemon=True)
@@ -794,7 +808,38 @@ class App:
             if isinstance(win, (tk.Tk, tk.Toplevel)):  # also the stats window
                 win.attributes("-alpha", value)
 
+    def _exclude_windows_from_capture(self) -> bool:
+        """Opt-in Win32 WDA_EXCLUDEFROMCAPTURE across main and Toplevel windows; False falls back to hide+settle."""
+        ok = True
+        found = False
+        for win in [self.root, *self.root.winfo_children()]:
+            if isinstance(win, (tk.Tk, tk.Toplevel)):
+                found = True
+                try:
+                    hwnd = int(win.winfo_id())
+                except Exception:
+                    return False
+                if not set_window_exclude_from_capture(hwnd, True):
+                    ok = False
+        return found and ok
+
     def _hide_and_grab(self, region=None):
+        want_wda = bool(self.cfg.get("capture_exclude_self", False)) or capture_exclude_self()
+        if want_wda:
+            ev_wda = threading.Event()
+            excluded = [False]
+
+            def _apply_wda():
+                try:
+                    excluded[0] = self._exclude_windows_from_capture()
+                finally:
+                    ev_wda.set()
+
+            self.root.after(0, _apply_wda)
+            ev_wda.wait(0.2)
+            if excluded[0]:
+                return grab(region)
+
         ev = threading.Event()
 
         def _hide():

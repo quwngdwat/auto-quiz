@@ -224,6 +224,7 @@ def test_broken_cache_still_answers_and_says_so(answering, attr):
     app = make_app()
     setattr(app, attr, Boom(RuntimeError("cache is broken")))
     app.solve_once()
+    app.flush_post()
     out = outputs(app)
     assert "Tokyo" in out["answer"]
     assert "skipped (RuntimeError: cache is broken)" in out["log"]

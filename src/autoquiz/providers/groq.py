@@ -12,6 +12,10 @@ class GroqProvider(ChatProvider):
             body["reasoning_effort"] = "none" if request.raw else QWEN_EFFORT
             body["temperature"] = 0 if request.raw else 0.6  # copying text must not be creative
             body["max_tokens"] = 3000 if request.raw else 6000
+            if request.effort is not None:
+                body["reasoning_effort"] = request.effort
+                if request.effort in ("none", "minimal", "low"):
+                    body["max_tokens"] = min(body["max_tokens"], 512)
         return body
 
     def timeout_for(self, request: GenerateRequest) -> float:

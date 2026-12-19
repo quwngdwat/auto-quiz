@@ -37,12 +37,13 @@ FAST_JPEG_QUALITY = 78
 
 JPEG_BUDGET_BYTES = 40_000  # target size of one Fast-mode image on the wire
 
-OCR_BUDGET = 0.08  # seconds the local OCR triage may take before the vision race starts
+OCR_BUDGET = 0.45  # seconds the local OCR triage may run (calibrated from Windows LAT-0 baseline: 252-295 ms)
+OCR_HEAD_START = 0.08  # seconds to wait for OCR before starting vision in parallel (0 = race immediately)
 PHASH_TTL = 3600.0  # seconds a perceptual-cache answer may be reused (exact-screenshot cache has its own 10 min TTL)
 
-FAST_PATH_TIMEOUT = 1.5  # seconds the text-only fast path gets before vision models join the race
+FAST_PATH_TIMEOUT = 0.7  # seconds the text-only fast path gets before vision models join the race
 
-FAST_TEXT_TARGETS = [("groq", "openai/gpt-oss-20b", "text")]
+FAST_TEXT_TARGETS = [("groq", "openai/gpt-oss-20b", "text"), ("groq", "openai/gpt-oss-120b", "text")]
 
 CAPTURE_SETTLE_DELAY = 0.06
 
@@ -197,6 +198,95 @@ def phash_ttl() -> float:
         return max(10.0, min(86400.0, float(os.environ.get("AUTOQUIZ_PHASH_TTL", ""))))
     except ValueError:
         return PHASH_TTL
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name, "").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
+def async_publish() -> bool:
+    """Move slow post-answer work (history append, metrics.save, pHash proof) off the UI critical path (default True)."""
+    return _env_bool("AUTOQUIZ_ASYNC_PUBLISH", True)
+
+
+def poll_interval_ms(active: bool) -> int:
+    """Tk queue polling interval in ms: responsive (default 30 ms) while solving, >= 100 ms when idle."""
+    if not active:
+        return 100
+    raw = os.environ.get("AUTOQUIZ_POLL_MS", "").strip()
+    if not raw:
+        return 30
+    try:
+        return max(15, min(100, int(raw)))
+    except ValueError:
+        return 30
+
+
+def capture_exclude_self() -> bool:
+    """Try Win32 WDA_EXCLUDEFROMCAPTURE to skip hiding the window during capture (default False; opt-in for Windows testing)."""
+    return _env_bool("AUTOQUIZ_CAPTURE_EXCLUDE_SELF", False)
+
+
+def fast_path_timeout() -> float:
+    """Fast-path hedge timeout in seconds (default 0.7); AUTOQUIZ_FAST_PATH_TIMEOUT overrides it."""
+    raw = os.environ.get("AUTOQUIZ_FAST_PATH_TIMEOUT", "").strip()
+    if not raw:
+        return FAST_PATH_TIMEOUT
+    try:
+        return max(0.1, min(10.0, float(raw)))
+    except ValueError:
+        return FAST_PATH_TIMEOUT
+
+
+def ocr_head_start() -> float:
+    """Seconds hybrid race waits for OCR before launching vision in parallel (default 0.08 s)."""
+    raw = os.environ.get("AUTOQUIZ_OCR_HEAD_START", "").strip()
+    if not raw:
+        return OCR_HEAD_START
+    try:
+        return max(0.0, min(2.0, float(raw)))
+    except ValueError:
+        return OCR_HEAD_START
+
+
+def stream_early_stop() -> bool:
+    """Stop streaming SSE on fast path as soon as the closing quote of \"answer\" arrives (default True)."""
+    return _env_bool("AUTOQUIZ_STREAM_EARLY_STOP", True)
+
+
+def fast_effort() -> str | None:
+    """Reasoning effort override for fast/hybrid path (default 'low'; 'none'/'default'/'' leaves model default)."""
+    raw = os.environ.get("AUTOQUIZ_FAST_EFFORT", "low").strip().lower()
+    if raw in ("", "default"):
+        return None
+    if raw in ("minimal", "low", "medium", "high", "none"):
+        return raw
+    return "low"
+
+
+def prelim_enabled() -> bool:
+    """Show a fast OCR -> text preliminary answer in Accurate mode while voting runs (default True)."""
+    return _env_bool("AUTOQUIZ_PRELIM_ENABLED", True)
+
+
+def prelim_early_stop() -> bool:
+    """Allow early stop when preliminary voter + 1 vision model agree (default False until validated live)."""
+    return _env_bool("AUTOQUIZ_PRELIM_EARLY_STOP", False)
+
+
+def fast_exclude_qwen() -> bool:
+    """Exclude qwen/qwen3.8-27b (medium effort, 6000 tokens, 30s timeout) from fast/hybrid vision race (default True)."""
+    return _env_bool("AUTOQUIZ_FAST_EXCLUDE_QWEN", True)
+
+
+def domain_effort() -> bool:
+    """Adjust reasoning effort on fast/prelim paths by question domain (default True)."""
+    return _env_bool("AUTOQUIZ_DOMAIN_EFFORT", True)
 
 
 def normalize_ollama_base(host: str | None) -> str:

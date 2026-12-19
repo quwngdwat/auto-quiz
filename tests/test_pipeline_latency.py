@@ -169,7 +169,7 @@ def test_task_cancellation_efficiency():
     res = run_sync(execute_hybrid_pipeline(IMG, KEYS, call=scripted(replies, log), triage=vision_triage))
     won = time.perf_counter()
     assert res.provider == VISION and res.path == "vision"
-    assert set(log["cancelled"]) == {"gemini/gemini-3.1-flash-lite", "groq/qwen/qwen3.8-27b"}
+    assert set(log["cancelled"]) == {"gemini/gemini-3.1-flash-lite"}
     assert all((ts - won) * 1000 < 200 for ts in log["cancelled"].values())
     assert sorted(res.cancelled) == sorted(log["cancelled"])
 
@@ -264,7 +264,7 @@ def test_no_keys_no_tasks():
 
 def test_pick_targets_respects_cooldown_and_backup():
     fast, vision = pick_targets({"groq": "k", "openrouter": "k"}, {"groq/qwen/qwen3.8-27b": time.time() + 60})
-    assert [t[1] for t in fast] == ["openai/gpt-oss-20b"]
+    assert [t[1] for t in fast] == ["openai/gpt-oss-20b", "openai/gpt-oss-120b"]
     assert [t[0] for t in vision] == ["openrouter", "openrouter"]  # only the free backups can see
     _fast, vision = pick_targets({"groq": "k", "ollama": "local"}, local=("ollama", "qwen2.5vl", "vision"))
     assert vision[-1][0] == "ollama"

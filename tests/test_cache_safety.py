@@ -73,6 +73,7 @@ class Screen:
 def solve(app, screen, img, text):
     screen.img, screen.text = img, text
     app.solve_once()
+    app.flush_post()
     return outputs(app)
 
 

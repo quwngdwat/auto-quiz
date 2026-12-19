@@ -74,5 +74,5 @@ If the question is not multiple choice, put the short answer in "answer". Keep m
 FAST_TEXT_PROMPT = """Solve the multiple-choice question below. Look twice at negations (NOT, EXCEPT, FALSE, KHÔNG, SAI).
 The text was read from a screen by OCR and may contain small errors.
 Output Format (STRICT JSON ONLY):
-{"answer": "A/B/C/D", "explanation": "Reason under 25 words"}
+{"answer": "A/B/C/D", "explanation": "max 8 words"}
 If the question needs a picture, flowchart or diagram that is not in the text, answer {"answer": "CANNOT", "explanation": "needs image"}."""

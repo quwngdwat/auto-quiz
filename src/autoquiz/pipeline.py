@@ -1,12 +1,16 @@
 """Hybrid Google-Lens-style pipeline: local OCR triage, then a speculative async race with early exit.
 
-1. Triage (<80 ms): plain multiple-choice text -> text-only LLM (fast path); anything else -> vision race.
-2. The fast path gets `fast_timeout` seconds. On malformed JSON, an error, "CANNOT" or the timeout the vision
-   models join at once, and the fast request keeps running: whoever returns valid JSON first wins.
-3. The winner cancels every other task immediately.
+1. OCR triage runs up to `ocr_budget()` (no 80 ms cliff). Vision starts right away if OCR takes longer than
+   `head_start` seconds, and when OCR finishes in time with plain multiple-choice text the fast text model joins
+   the same race (whoever returns a valid answer first wins and cancels the rest).
+2. The primary fast text model gets `fast_timeout` seconds before vision joins; if it fails (e.g. 429) or is slow,
+   backup fast text models and vision join while running requests continue.
+3. On the fast path, streaming stops immediately once the closing quote of `"answer"` arrives (when
+   `early_stream_stop=True`), closing the SSE connection without waiting for `explanation`.
 """
 
 import asyncio
+import inspect
 import json
 import re
 import threading
@@ -17,9 +21,21 @@ from typing import Any
 
 from PIL import Image
 
-from autoquiz.core.config import ALL_TARGETS, BACKUP, FAST_PATH_TIMEOUT, FAST_TEXT_TARGETS, HARD_DEADLINE
+from autoquiz.core.config import (
+    ALL_TARGETS,
+    BACKUP,
+    FAST_TEXT_TARGETS,
+    HARD_DEADLINE,
+    domain_effort,
+    fast_effort,
+    fast_exclude_qwen,
+    fast_path_timeout,
+    ocr_head_start,
+    stream_early_stop,
+)
 from autoquiz.engine.normalization import strip_thinking, valid_answer
 from autoquiz.engine.prompts import FAST_TEXT_PROMPT, FLOWCHART_VISION_PROMPT
+from autoquiz.engine.routing import effort_for_question, rank_targets_by_latency
 from autoquiz.image_utils import encode_jpeg, jpeg_data_url
 from autoquiz.providers.registry import acall_llm
 from autoquiz.triage import TriageResult, run_fast_ocr_triage
@@ -40,6 +56,7 @@ class HybridResult:
     path: str = ""  # "fast" (text-only LLM) or "vision"
     latency_ms: float = 0.0
     triage_ms: float = 0.0
+    triage_text: str = ""
     cancelled: list[str] = field(default_factory=list)
     errors: dict[str, BaseException] = field(default_factory=dict)  # callers use these for rate-limit cooldowns
 
@@ -90,25 +107,46 @@ def pick_targets(
     keys: dict[str, str],
     cooldown: dict[str, float] | None = None,
     local: Target | None = None,
+    metrics_data: dict[str, dict[str, float]] | None = None,
 ) -> tuple[list[Target], list[Target]]:
     """-> (text-only fast-path targets, vision targets). Free OpenRouter models only when nothing else can see."""
     cooldown = cooldown or {}
     fast = [t for t in FAST_TEXT_TARGETS if _usable(t, keys, cooldown)]
     vision = [t for t in ALL_TARGETS if t[2] == "vision" and _usable(t, keys, cooldown)]
     main = [t for t in vision if f"{t[0]}/{t[1]}" not in BACKUP]
+    if fast_exclude_qwen():
+        non_qwen = [t for t in main if f"{t[0]}/{t[1]}" != "groq/qwen/qwen3.8-27b"]
+        if non_qwen:
+            main = non_qwen
     if local is not None and _usable(local, keys, cooldown):
         main.append(local)
-    return fast, main or vision
+    chosen_vision = main or vision
+    return rank_targets_by_latency(fast, metrics_data), rank_targets_by_latency(chosen_vision, metrics_data)
 
 
-def _delta_callback(name: str, on_partial: Callable[[str, str], None]) -> Callable[[str], None]:
+def _accepts_kwarg(fn: Any, name: str) -> bool:
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.kind is inspect.Parameter.VAR_KEYWORD or p.name == name for p in params)
+
+
+def _delta_callback(
+    name: str,
+    on_partial: Callable[[str, str], None] | None,
+    on_early_answer: Callable[[str, str], None] | None = None,
+) -> Callable[[str], None]:
     last: list[str] = []
 
     def on_delta(text: str) -> None:
         answer = partial_answer(text)
         if answer and answer not in last:
             last[:] = [answer]
-            on_partial(name, answer)
+            if on_partial:
+                on_partial(name, answer)
+            if on_early_answer:
+                on_early_answer(name, answer)
 
     return on_delta
 
@@ -132,25 +170,60 @@ async def execute_hybrid_pipeline(
     cancelled: Callable[[], bool] | None = None,
     cooldown: dict[str, float] | None = None,
     local: Target | None = None,
-    fast_timeout: float = FAST_PATH_TIMEOUT,
+    fast_timeout: float | None = None,
     deadline: float = HARD_DEADLINE,
     on_partial: Callable[[str, str], None] | None = None,
+    head_start: float | None = None,
+    early_stream_stop: bool | None = None,
+    effort: str | None = None,
+    metrics_data: dict[str, dict[str, float]] | None = None,
 ) -> HybridResult:
-    """Never raises for provider problems: failures come back in `errors`. `call` is async and receives
-    (provider, key, model, messages, cancelled=..., json_reply=True, max_retries=0, max_timeout=...) and, when
-    `on_partial(provider/model, answer)` is given, on_delta=... to stream: it fires from provider threads as soon as
-    a model's answer is readable, long before its explanation and closing brace arrive."""
+    """Never raises for provider problems: failures come back in `errors`."""
     t0 = time.perf_counter()
     stop = threading.Event()
     result = HybridResult()
-    fast_targets, vision_targets = pick_targets(keys, cooldown, local)
+    fast_targets, vision_targets = pick_targets(keys, cooldown, local, metrics_data=metrics_data)
+    fast_wait = fast_path_timeout() if fast_timeout is None else fast_timeout
+    ocr_wait = ocr_head_start() if head_start is None else head_start
+    stop_on_partial = stream_early_stop() if early_stream_stop is None else early_stream_stop
+    req_effort = fast_effort() if effort is None else effort
+    pass_effort = _accepts_kwarg(call, "effort")
+
+    early_lock = threading.Lock()
+    early_hit: list[tuple[str, str]] = []
+    loop = asyncio.get_running_loop()
+    early_event = asyncio.Event()
+
+    def _record_early(name: str, answer: str) -> None:
+        with early_lock:
+            if early_hit:
+                return
+            early_hit.append((name, answer))
+        stop.set()
+        try:
+            loop.call_soon_threadsafe(early_event.set)
+        except RuntimeError:
+            pass
+
     tasks: dict[asyncio.Task[Any], tuple[str, str]] = {}  # task -> (provider/model, path)
     jpeg_task = asyncio.create_task(asyncio.to_thread(encode_jpeg, img))  # overlaps with OCR
+    triage_task: asyncio.Task[TriageResult] = asyncio.create_task(triage(img))
+    triage_done = False
+    vision_started = False
+    fast_started = False
+    backup_started = False
+    fast_deadline = t0 + ocr_wait
 
-    def launch(targets: list[Target], messages: list[dict[str, Any]], path: str) -> None:
+    def launch(targets: list[Target], messages: list[dict[str, Any]], path: str, effort_override: str | None = None) -> None:
         for prov, model, _kind in targets:
             name = f"{prov}/{model}"
-            extra: dict[str, Any] = {"on_delta": _delta_callback(name, on_partial)} if on_partial else {}
+            extra: dict[str, Any] = {}
+            on_early = _record_early if (stop_on_partial and path == "fast") else None
+            if on_partial or on_early:
+                extra["on_delta"] = _delta_callback(name, on_partial, on_early)
+            eff = effort_override if effort_override is not None else req_effort
+            if pass_effort and eff is not None:
+                extra["effort"] = eff
             coro = call(
                 prov,
                 keys[prov],
@@ -165,33 +238,92 @@ async def execute_hybrid_pipeline(
             tasks[asyncio.create_task(coro)] = (name, path)
 
     async def launch_vision() -> None:
+        nonlocal vision_started
+        if vision_started:
+            return
+        vision_started = True
         url = jpeg_data_url(await jpeg_task)
         content = [{"type": "text", "text": FLOWCHART_VISION_PROMPT}, {"type": "image_url", "image_url": {"url": url}}]
         launch(vision_targets, [{"role": "user", "content": content}], "vision")
 
+    def launch_fast(text: str, targets: list[Target]) -> None:
+        if targets:
+            eff = effort_for_question(text, req_effort) if (effort is None and domain_effort()) else req_effort
+            launch(targets, [{"role": "user", "content": f"{FAST_TEXT_PROMPT}\n\n{text}"}], "fast", effort_override=eff)
+
+    tri_text = ""
+    early_wait_task: asyncio.Task[Any] | None = None
+
     try:
-        tri = await triage(img)
-        result.triage_ms = tri.elapsed_ms
-        vision_started = False
-        fast_deadline = time.perf_counter()
-        if tri.is_fast_path and fast_targets:
-            launch(fast_targets, [{"role": "user", "content": f"{FAST_TEXT_PROMPT}\n\n{tri.text}"}], "fast")
-            fast_deadline += fast_timeout
+        # Phase 1: wait up to `ocr_wait` for triage. If it finishes fast, decide immediately without starting vision.
+        if ocr_wait > 0:
+            done_tri, _ = await asyncio.wait({triage_task}, timeout=ocr_wait)
         else:
+            done_tri = set()
+        if triage_task in done_tri:
+            triage_done = True
+            tri = triage_task.result()
+            result.triage_ms = tri.elapsed_ms
+            tri_text = tri.text
+            result.triage_text = tri_text
+            if tri.is_fast_path and fast_targets:
+                launch_fast(tri_text, fast_targets[:1])
+                fast_started = True
+                fast_deadline = time.perf_counter() + fast_wait
+            else:
+                await launch_vision()
+        else:
+            # OCR is still running past head_start: start vision immediately so there is no 80 ms cliff,
+            # while OCR continues in parallel and can still inject the fast text model into the race.
             await launch_vision()
-            vision_started = True
+            fast_deadline = time.perf_counter() + fast_wait
 
         end = t0 + deadline
-        while tasks and not result.ok:
+        if stop_on_partial:
+            early_wait_task = asyncio.create_task(early_event.wait())
+
+        while not result.ok:
             if cancelled and cancelled():
                 break
+            with early_lock:
+                if early_hit:
+                    ev_name, ev_ans = early_hit[0]
+                    result.answer = ev_ans
+                    result.provider = ev_name
+                    result.path = "fast"
+                    result.latency_ms = (time.perf_counter() - t0) * 1000
+                    break
+            wait_set: list[asyncio.Task[Any]] = list(tasks)
+            if not triage_done:
+                wait_set.append(triage_task)
+            if not wait_set:
+                break
+            if early_wait_task is not None and not early_wait_task.done():
+                wait_set.append(early_wait_task)
+
             now = time.perf_counter()
             limit = (end if vision_started else min(end, fast_deadline)) - now
-            if limit <= 0 and vision_started:
+            if limit <= 0 and vision_started and triage_done:
                 break
             tick = max(0.0, min(limit, 0.1) if cancelled else limit)
-            done, _pending = await asyncio.wait(list(tasks), timeout=tick, return_when=asyncio.FIRST_COMPLETED)
+            done, _pending = await asyncio.wait(wait_set, timeout=tick, return_when=asyncio.FIRST_COMPLETED)
+
+            if triage_task in done and not triage_done:
+                triage_done = True
+                try:
+                    tri = triage_task.result()
+                except Exception:
+                    tri = TriageResult(False, "", (time.perf_counter() - t0) * 1000, "ocr error")
+                result.triage_ms = tri.elapsed_ms
+                tri_text = tri.text
+                result.triage_text = tri_text
+                if tri.is_fast_path and fast_targets and not fast_started and not result.ok:
+                    launch_fast(tri_text, fast_targets[:1])
+                    fast_started = True
+
             for task in done:
+                if task is triage_task or task is early_wait_task:
+                    continue
                 name, path = tasks.pop(task)
                 if task.cancelled():
                     continue
@@ -208,12 +340,34 @@ async def execute_hybrid_pipeline(
                 result.provider, result.path = name, path
                 result.latency_ms = (time.perf_counter() - t0) * 1000
                 break
-            if not vision_started and not result.ok and (time.perf_counter() >= fast_deadline or not any(p == "fast" for _n, p in tasks.values())):
-                await launch_vision()  # fast path failed or is too slow: vision joins, fast keeps running
-                vision_started = True
+
+            if not result.ok:
+                # If early_stream_stop fired during the wait, claim it right now.
+                with early_lock:
+                    if early_hit:
+                        ev_name, ev_ans = early_hit[0]
+                        result.answer = ev_ans
+                        result.provider = ev_name
+                        result.path = "fast"
+                        result.latency_ms = (time.perf_counter() - t0) * 1000
+                        break
+                has_fast = any(p == "fast" for _n, p in tasks.values())
+                if fast_started and not has_fast and not backup_started and len(fast_targets) > 1 and tri_text:
+                    # Primary fast target failed (e.g. 429/error): promote backup fast target AND let vision join immediately
+                    # so failover stays instant (no wait until fast_deadline).
+                    launch_fast(tri_text, fast_targets[1:])
+                    backup_started = True
+                    if not vision_started:
+                        await launch_vision()
+                if not vision_started and (time.perf_counter() >= fast_deadline or not has_fast):
+                    await launch_vision()  # fast path failed or is too slow: vision joins, fast keeps running
     finally:
         stop.set()  # also stops retries and backoff inside the provider threads
-        leftovers = [*tasks, jpeg_task]
+        leftovers: list[asyncio.Task[Any]] = [*tasks, jpeg_task]
+        if not triage_task.done():
+            leftovers.append(triage_task)
+        if early_wait_task is not None and not early_wait_task.done():
+            leftovers.append(early_wait_task)
         result.cancelled = [tasks[t][0] for t in tasks if not t.done()]
         for task in leftovers:
             task.cancel()
