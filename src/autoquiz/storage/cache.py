@@ -31,7 +31,8 @@ def compute_phash(img: Image.Image) -> int:
     """Compute a 256-bit DCT perceptual hash for similarity matching (>98%)."""
     gray = img if img.mode == "L" else img.convert("L")
     small = gray.resize((PHASH_DCT_N, PHASH_DCT_N), Image.Resampling.BILINEAR)
-    px = list(small.get_flattened_data() if hasattr(small, "get_flattened_data") else small.getdata())
+    raw_px: Any = small.get_flattened_data() if hasattr(small, "get_flattened_data") else small.getdata()
+    px: list[float] = [float(p) for p in raw_px]
     cos = _DCT_COS
     n, hs = PHASH_DCT_N, PHASH_SIZE
     rows = [px[r * n : (r + 1) * n] for r in range(n)]
