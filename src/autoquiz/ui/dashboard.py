@@ -6,7 +6,7 @@ from autoquiz.engine.stats import stats_text
 from autoquiz.ui.theme import BG, CARD2, FONTS, TEXT
 
 
-def show_text(root, title, text, width=82, height=18):
+def show_text(root, title, text, width=96, height=22):
     win = tk.Toplevel(root)
     win.title(title)
     win.configure(bg=BG)

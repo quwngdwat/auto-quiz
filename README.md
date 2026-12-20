@@ -11,6 +11,7 @@ Press a hotkey to capture your screen or a custom region, query multiple free cl
 [![License: MIT](https://img.shields.io/badge/License-MIT-22C55E?style=for-the-badge)](LICENSE)
 
 [Features](#features) •
+[Screenshots](#screenshots) •
 [How It Works](#how-it-works) •
 [Providers & Models](#supported-providers--models) •
 [Installation](#installation-windows) •
@@ -37,6 +38,31 @@ Press a hotkey to capture your screen or a custom region, query multiple free cl
 - **Dynamic Accuracy Weighting** — Grade answers with **Correct** or **Wrong** to log feedback to `quiz_history.jsonl`. Once a model has `>= 8` graded questions, its voting weight auto-scales between `0.5x` and `1.6x`.
 - **Smart Cache & Cooldowns** — 10-minute screen cache for instant repeat hits, plus automatic cooldown tracking on HTTP `429`, `404`, and `5xx` errors.
 - **Quality-of-Life Extras** — Click any displayed answer to copy it to your clipboard, enable **Auto loop** (`0.5s`–`30s` delay), and enjoy non-blocking synthesized Windows audio cues.
+
+---
+
+## Screenshots
+
+> *Screenshots captured from the desktop UI using isolated sample data (no real API keys or user history).*
+
+<table>
+  <tr>
+    <td align="center" width="38%">
+      <img src="docs/images/overlay.png" alt="Auto Solve main overlay" width="280"><br>
+      <strong>Main Overlay</strong><br>
+      <sub>One-key capture, confidence score, Correct/Wrong grading, mode selector, region presets, and live vote log</sub>
+    </td>
+    <td align="center" width="62%">
+      <img src="docs/images/settings.png" alt="Auto Solve settings and privacy window" width="480"><br>
+      <strong>Settings &amp; Privacy</strong><br>
+      <sub>Model selection, hotkey, auto loop, per-provider consent, offline question bank, history retention, and API keys</sub>
+      <br><br>
+      <img src="docs/images/dashboard.png" alt="Auto Solve model statistics dashboard" width="480"><br>
+      <strong>Model Stats &amp; Local Metrics</strong><br>
+      <sub>Graded accuracy per model alongside local request counts, cache hit rate, and <code>p50</code>/<code>p95</code> latency</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
