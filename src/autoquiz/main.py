@@ -46,6 +46,8 @@ def main() -> None:
     app = App(root)
     try:
         root.mainloop()
+    except KeyboardInterrupt:
+        pass
     finally:
         close = getattr(app.solver, "close", None)
         if callable(close):
