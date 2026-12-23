@@ -66,7 +66,7 @@ def test_chat_provider_calls_on_first_byte_with_attempt_latency(monkeypatch):
 
     prov = Dummy()
     att = HttpAttempt(1, "2026-01-01T00:00:00.000Z", 77.5, 200)
-    monkeypatch.setattr(prov, "_post", lambda req, name, body, attempts: (attempts.append(att) or resp))
+    monkeypatch.setattr(prov, "_post", lambda req, name, body, attempts: attempts.append(att) or resp)
 
     seen: list[float] = []
     res = prov.generate(GenerateRequest("m", [{"role": "user", "content": "hi"}], on_first_byte=seen.append))
@@ -135,9 +135,7 @@ def test_metrics_latency_samples_migration_and_bound(tmp_path):
     assert m2.latency_samples == {"groq/m": [10.0, 20.5, 30.0]}
 
     # Invalid entries dropped, valid kept
-    m3 = migrate_metrics(
-        {"schema_version": 2, "models": {"groq/m": {"ok": 1}}, "latency_samples": {"good": [5.0], "bad": ["x"], "neg": [-1]}}
-    )
+    m3 = migrate_metrics({"schema_version": 2, "models": {"groq/m": {"ok": 1}}, "latency_samples": {"good": [5.0], "bad": ["x"], "neg": [-1]}})
     assert m3.latency_samples == {"good": [5.0]}
     assert set(m3.dropped) == {"latency_samples.bad", "latency_samples.neg"}
 

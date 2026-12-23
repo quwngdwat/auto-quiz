@@ -207,6 +207,7 @@ async def execute_hybrid_pipeline(
 
     tasks: dict[asyncio.Task[Any], tuple[str, str]] = {}  # task -> (provider/model, path)
     jpeg_task = asyncio.create_task(asyncio.to_thread(encode_jpeg, img))  # overlaps with OCR
+
     async def _run_triage() -> TriageResult:
         return await triage(img)
 

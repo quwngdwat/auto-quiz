@@ -10,9 +10,7 @@ from autoquiz.engine.domain import classify_domain
 
 T = TypeVar("T", bound=tuple[str, str, str])
 
-_HEAVY_RE = re.compile(
-    r"(?i)(?:\\frac|\\sqrt|\^|_|[{}();]{2,}|\bflow\s?chart\b|\bdiagram\b|\bsơ đồ\b|\blưu đồ\b|\bdef\s+\w+\(|\bfor\s+\w+\s+in\b)"
-)
+_HEAVY_RE = re.compile(r"(?i)(?:\\frac|\\sqrt|\^|_|[{}();]{2,}|\bflow\s?chart\b|\bdiagram\b|\bsơ đồ\b|\blưu đồ\b|\bdef\s+\w+\(|\bfor\s+\w+\s+in\b)")
 
 
 def effort_for_question(text: str, default_effort: str | None = "low") -> str | None:

@@ -414,7 +414,9 @@ def test_every_mutated_source_file_changes_the_fingerprint_and_the_old_checkpoin
     new = child_run(tree)
     assert new["fp"] != base_run["fp"]
     changed = {d[0] for d in run_config.config_diff(base_run["cfg"], new["cfg"])}
-    assert changed - {"prompt_version"} == {f"source.files.{rel.replace('src/', '')}"}  # that file, and nothing else (prompts.py also feeds prompt_version)
+    assert changed - {"prompt_version"} == {
+        f"source.files.{rel.replace('src/', '')}"
+    }  # that file, and nothing else (prompts.py also feeds prompt_version)
     old_header = checkpoint_header(base_run["cfg"])
     check_resume(old_header, base_run["cfg"])  # the control: the same tree resumes
     with pytest.raises(ResumeRejected, match=re.escape(rel.replace("src/", ""))) as e:

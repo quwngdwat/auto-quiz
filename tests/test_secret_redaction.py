@@ -19,7 +19,13 @@ from benchmarks.manifest import write_manifest
 from tests.test_rate_limit_evidence import FakeApi, cli
 
 V2 = Path(__file__).resolve().parent.parent / "benchmarks" / "datasets" / "v2"
-USER, PASSWORD, QUERY_TOKEN, API_KEY, AUTH = "canary-user", "canary-password", "canary-query-token", "gsk_canary_api_key_0123456789", "canary-auth-value"
+USER, PASSWORD, QUERY_TOKEN, API_KEY, AUTH = (
+    "canary-user",
+    "canary-password",
+    "canary-query-token",
+    "gsk_canary_api_key_0123456789",
+    "canary-auth-value",
+)
 HMAC_KEY = "canary-hmac-key-0123456789"
 CANARIES = (USER, PASSWORD, QUERY_TOKEN, API_KEY, AUTH, "canary-fragment", HMAC_KEY)
 HOST_WITH_SECRETS = f"https://{USER}:{PASSWORD}@example.test:9443/v1?token={QUERY_TOKEN}&authorization={AUTH}#canary-fragment"
@@ -140,7 +146,9 @@ def test_the_error_of_a_refused_resume_holds_no_credential(tmp_path, monkeypatch
 def test_a_provider_error_holds_no_credential(monkeypatch):
     """The exception a failed request raises (and the ledger records) is built without the URL; redact() is the second net."""
     monkeypatch.setenv("OLLAMA_HOST", HOST_WITH_SECRETS)
-    monkeypatch.setattr(base.SESSION, "post", lambda *a, **k: (_ for _ in ()).throw(requests.exceptions.ConnectionError(f"failed for {HOST_WITH_SECRETS}")))
+    monkeypatch.setattr(
+        base.SESSION, "post", lambda *a, **k: (_ for _ in ()).throw(requests.exceptions.ConnectionError(f"failed for {HOST_WITH_SECRETS}"))
+    )
     with pytest.raises(Exception) as e:
         registry.get("ollama").generate(GenerateRequest(model="m", messages=[{"role": "user", "content": "x"}]))
     assert all(c not in str(e.value) for c in CANARIES)
